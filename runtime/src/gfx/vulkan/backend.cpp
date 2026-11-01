@@ -4937,7 +4937,8 @@ static void init_device(std::vector<const char *> extensions,
   {
     // WWHD_VK_SUBMISSION_POOL (submission_pool.h): slots created now; overflow adds more up to 16 only
     // while a captured tail holds the next slot
-    const auto pool=subpool::choose(std::getenv("WWHD_VK_SUBMISSION_POOL"),std::getenv("WWHD_VK_SUBMISSION_POOL8"));
+    const auto pool=subpool::choose(std::getenv("WWHD_VK_SUBMISSION_POOL"),std::getenv("WWHD_VK_SUBMISSION_POOL8"),
+                                    redotos::kBuild?subpool::kRedotOSSlots:subpool::kDefaultSlots);
     R.submissions.resize(pool.slots);
     submissionPoolSlots=pool.slots;
     LOG("[vulkan] submission pool %u slots (%s%s); overflow up to %u",pool.slots,pool.source,

@@ -3,7 +3,7 @@
 // the upload blocks of its submission; a slot is reused only after its fence has signalled, so the
 // render thread waits when it comes back round to a slot the GPU has not finished.
 //
-//   WWHD_VK_SUBMISSION_POOL=N      N slots at start, 4..16 (default 4)
+//   WWHD_VK_SUBMISSION_POOL=N      N slots at start, 4..16 (default 4; RedotOS 8, kRedotOSSlots)
 //   WWHD_VK_SUBMISSION_POOL8=1/0   the older name: 1 = 8 slots, 0 = 4; WWHD_VK_SUBMISSION_POOL wins
 //
 // The ring grows past its start size (up to kMaxSlots in all) only while a captured, not yet
@@ -21,6 +21,10 @@ unsigned submission_pool_slots();
 namespace gfxvk::subpool {
 
 constexpr unsigned kMinSlots = 4, kMaxSlots = 16, kDefaultSlots = 4;
+// RedotOS (the AYN Thor): with both windows a frame takes three submissions (the TV's, the GamePad's
+// and the present), and 4 slots kept the render thread waiting on fences while the GPU idled
+// (3.5 ms a frame at 1x, 9.5 ms at 1.5x); 8 slots: 70 -> 100 fps at 1x with both screens.
+constexpr unsigned kRedotOSSlots = 8;
 
 struct Choice {
     unsigned slots = kDefaultSlots;
@@ -29,8 +33,9 @@ struct Choice {
 };
 
 // value: WWHD_VK_SUBMISSION_POOL, alias: WWHD_VK_SUBMISSION_POOL8 (either may be null)
-inline Choice choose(const char* value, const char* alias) {
+inline Choice choose(const char* value, const char* alias, unsigned defaultSlots = kDefaultSlots) {
     Choice c;
+    c.slots = defaultSlots;
     if (value && *value) {
         char* end = nullptr;
         const long n = std::strtol(value, &end, 10);
