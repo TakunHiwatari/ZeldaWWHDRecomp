@@ -3,6 +3,7 @@
 #include "dynres.h"
 #include "platform/keycodes.h"
 #include "platform/redotos.h"
+#include "aspect.h"
 #include "input_map.h"
 #include "atomic_temporary.h"
 #include "validation_diagnostics.h"
@@ -3699,6 +3700,11 @@ void swap() {
       tvScan, float(tvDisplay.width), float(tvDisplay.height),
       drcScan, nominal_width(drcScan), nominal_height(drcScan),
       layerW, layerH, R.frame + 1, stereo::frame.mode!=stereo::FullSBS);
+#ifndef __ANDROID__
+  // "GamePad picture fills its window" (aspect.h): the GamePad window's shape while it shows the picture
+  aspect::set_drc_window_aspect(plan.drc_window && R.drc.window && R.drc.visible && R.drc.height > 0
+                                    ? float(R.drc.width.load()) / float(R.drc.height.load()) : 0.0f);
+#endif
 #ifdef __ANDROID__
   // A physical second display owns the GamePad picture. Keep the requested
   // single-screen mode intact so disconnecting restores its normal fallback.
@@ -5249,6 +5255,11 @@ static bool drc_window_point(float x, float y, float &tx, float &ty) {
   if (b.w <= 0 || b.h <= 0) return false;
   tx = (x * density - b.x) / b.w;
   ty = (y * density - b.y) / b.h;
+  // a GamePad picture at its window's shape (aspect.h drc): the game's 16:9 screen is the band in its
+  // middle, where its layouts are drawn at their proportions
+  const float k = (sw / sh) / (854.0f / 480.0f);
+  if (k > 1.001f) tx = 0.5f + (tx - 0.5f) * k;
+  else if (k < 0.999f) ty = 0.5f + (ty - 0.5f) / k;
   return tx >= 0 && tx <= 1 && ty >= 0 && ty <= 1;
 }
 // a point of the TV window (window coordinates) as 0..1 from its top left

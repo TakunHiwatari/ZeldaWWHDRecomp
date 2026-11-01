@@ -160,12 +160,22 @@ void latch_res_scale() {
 static std::atomic<float> g_aspect_requested{16.0f / 9.0f};
 static float g_aspect_kx = 1.0f, g_aspect_ky = 1.0f;  // render thread: factors for this frame
 void set_frame_aspect(float a) { g_aspect_requested.store(a, std::memory_order_relaxed); }
+// The GamePad picture the same way at its own window's shape (aspect.cpp "GamePad picture fills its
+// window"): its 854x480 buffers and their reductions, with their own factors; 16:9 while off
+static std::atomic<float> g_drc_aspect_requested{16.0f / 9.0f};
+static float g_drc_kx = 1.0f, g_drc_ky = 1.0f;
+void set_frame_drc_aspect(float a) { g_drc_aspect_requested.store(a, std::memory_order_relaxed); }
 static void latch_aspect() {
     float a = g_aspect_requested.load(std::memory_order_relaxed), base = 16.0f / 9.0f;
     float kx = a >= base ? a / base : 1.0f, ky = a >= base ? 1.0f : base / a;
     if (kx != g_aspect_kx || ky != g_aspect_ky) LOG("[gfx] aspect %.4f: screen targets x%.4f wide, x%.4f tall", a, kx, ky);
     g_aspect_kx = kx;
     g_aspect_ky = ky;
+    a = g_drc_aspect_requested.load(std::memory_order_relaxed);
+    kx = a >= base ? a / base : 1.0f, ky = a >= base ? 1.0f : base / a;
+    if (kx != g_drc_kx || ky != g_drc_ky) LOG("[gfx] GamePad aspect %.4f: its targets x%.4f wide, x%.4f tall", a, kx, ky);
+    g_drc_kx = kx;
+    g_drc_ky = ky;
 }
 // the game's screen-sized buffers and their reductions (1920x1080 ... 60x33); not the GamePad's
 // (854x480, shown in its own window), not shadow maps, mip chains or textures
@@ -177,6 +187,19 @@ static bool screen_shaped(uint32_t width, uint32_t height, bool compressed, uint
     return r > 0.97f && r < 1.03f;
 }
 bool stereo_screen_target(uint32_t w, uint32_t h) { return screen_shaped(w, h, false, 1, 1); }
+// the GamePad's buffers (854x480) and their reductions
+static bool drc_shaped(uint32_t width, uint32_t height, bool compressed, uint32_t mips, uint32_t slices) {
+    if (compressed || mips > 1 || slices > 1 || width < 32) return false;
+    for (uint32_t w = 854, h = 480; w >= 32; w >>= 1, h >>= 1)
+        if ((width == w || width == w + 1) && height == h) return true;
+    return false;
+}
+bool target_drc_factors(uint32_t w, uint32_t h, float& kx, float& ky) {
+    const bool on = (g_drc_kx != 1.0f || g_drc_ky != 1.0f) && drc_shaped(w, h, false, 1, 1);
+    kx = on ? g_drc_kx : 1.0f;
+    ky = on ? g_drc_ky : 1.0f;
+    return on;
+}
 enum class ScaledCopy;
 static ScaledCopy scaled_copy_mode(const FormatInfo& fmt);
 // Half SBS and top-and-bottom eyes are smaller than the guest's surfaces, so CPU uploads into them
@@ -195,6 +218,11 @@ static void target_aspect(const Surface* s, float& kx, float& ky, bool eyeSize =
     uint32_t width,height;
     if(!s->fmt.compressed&&s->mips==1&&mods::cemu::texture_extent(s->width,s->height,s->format,s->slices,s->tileMode,width,height)){
         kx=float(width)/s->width;ky=float(height)/s->height;return;
+    }
+    if (drc_shaped(s->width, s->height, s->fmt.compressed, s->mips, s->slices)) {
+        kx = g_drc_kx;
+        ky = g_drc_ky;
+        return;
     }
     bool on = screen_shaped(s->width, s->height, s->fmt.compressed, s->mips, s->slices);
     kx = on ? g_aspect_kx : 1.0f;

@@ -58,6 +58,8 @@ const Backend& vulkan_backend() {
         b.peek_retire = [] { gfxvk::peek_retire(); };
         b.set_frame_aspect = gfxvk::set_frame_aspect;
         b.target_aspect_factors = gfxvk::target_aspect_factors;
+        b.set_frame_drc_aspect = gfxvk::set_frame_drc_aspect;
+        b.target_drc_factors = gfxvk::target_drc_factors;
         b.frames_completed = gfxvk::frames_completed;
         b.set_present_interval = gfxvk::set_present_interval;
         b.present_due = gfxvk::present_due;

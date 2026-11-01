@@ -50,6 +50,9 @@ enum Op : uint32_t {
     // host-only, never recorded: the uniform blocks of the next display-list call as submitted
     // (submitted_uniforms.h; payload: Snapshot* as two words, 0: none from here on)
     OP_SUBMITTED_UNIFORMS,
+    // host-only, never recorded: the GamePad picture's aspect ratio from the next frame on (aspect.cpp,
+    // "GamePad picture fills its window")
+    OP_DRC_ASPECT,
     OP_COUNT
 };
 

@@ -1587,6 +1587,12 @@ void tab_display() {
     if (check("Large Picto Box view", mods::large_picto_on(), &v)) hostui::post([v] { mods::set_large_picto_on(v); });
     help("The Picto Box's finder fills the screen instead of its small window. The photo is still what the "
          "corner marks frame.");
+    if (gfx::g_has_drc_window.load()) {
+        if (check("GamePad screen fills its window", aspect::drc_fill(), &v))
+            hostui::post([v] { aspect::set_drc_fill(v); hostui::set("drcFill", v ? "1" : "0"); });
+        help("The GamePad's picture takes its window's shape: menus keep their proportions in the middle and "
+             "their backgrounds reach the edges, instead of black bars.");
+    }
     heading("Picture scaling");
     static const char *const f[] = {"Smooth", "Sharp", "Integer scale (pixel exact)"};
     const bool fok = hostui::scale_filter_available();

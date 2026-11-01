@@ -21,8 +21,8 @@
 #include "../input.h"
 #include "../rumble.h"
 #include "../platform/phone_rumble.h"
+#include "../gfx/display_modes.h"  // (g_has_drc_window; Android: the touch options)
 #ifdef __ANDROID__
-#include "../gfx/display_modes.h"
 #include "../platform/touch_options.h"
 #endif
 #include "../overlay/hostui.h"
@@ -364,6 +364,18 @@ void register_screen() {
         it.get = [] { return aspect::fov_scale(); };
         it.set = [](float v) { set_fov_scale(v); };
         it.format = percent;
+        add(std::move(it));
+    }
+    {
+        Item it;
+        it.id = "screen.gamepad-fill", it.tab = "screen", it.label = "GamePad screen fills its window", it.kind = Kind::Toggle;
+        it.help = "Menus keep their shape; their backgrounds reach the edges instead of black bars.";
+        it.get = [] { return aspect::drc_fill() ? 1.0f : 0.0f; };
+        it.set = [](float v) {
+            aspect::set_drc_fill(v >= 0.5f);
+            hostui::set("drcFill", v >= 0.5f ? "1" : "0");
+        };
+        it.enabled = [] { return gfx::g_has_drc_window.load(); };
         add(std::move(it));
     }
     {

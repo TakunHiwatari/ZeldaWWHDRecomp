@@ -27,7 +27,18 @@ uint64_t game_frame();                // swaps so far                      // as
 // roots; the render thread, which knows the target, narrows the projection for TV-shaped targets
 // and reports where each root went
 bool tagged_projection();                          // gx2: the vertex uniform upload in progress is one
-void layout_root_target(uint32_t root, bool tv);   // render thread (OP_LAYOUT_ROOT)
+void layout_root_target(uint32_t root, bool tv, bool drc = false);   // render thread (OP_LAYOUT_ROOT)
+// The GamePad picture at its window's shape ("GamePad picture fills its window", the AYN Thor's bottom
+// panel on RedotOS): its buffers take the window's shape, its layouts keep their proportions centred in
+// it, and only their full-screen backgrounds stretch to cover it, so nothing moves away from where the
+// game hit-tests a touch (backend.cpp maps touches back into the 16:9 band). The host reports the
+// GamePad window's shape (0: no window mode, or the option is off); Off-TV Play keeps 16:9 (the game's
+// 3D picture is drawn there then).
+void set_drc_window_aspect(float a);
+bool drc_fill();                    // the option (settings.ini drcFill; WWHD_DRC_FILL=0/1 wins)
+void set_drc_fill(bool on);
+float drc_on_swap();                // main thread, GX2SwapScanBuffers: the GamePad aspect the render thread switches to
+float drc_game();                   // the GamePad aspect the game thread lays out with this frame
 void set_content_clip(bool clip);
 bool content_clip();
 void ss_save_particles(ss::Writer&);

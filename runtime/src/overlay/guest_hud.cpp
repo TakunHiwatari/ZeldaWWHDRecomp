@@ -24,8 +24,10 @@ ImU32 color(uint32_t rgba) {return IM_COL32(rgba>>24,(rgba>>16)&255,(rgba>>8)&25
 float tv_x=0,tv_y=0,tv_width=0,tv_height=0;
 float gamepad_pixels=0;  // the largest GamePad presentation this frame (pixels per GamePad unit)
 bool tv_visible=true;
-void draw(const std::vector<std::shared_ptr<const List>>& lists,ImDrawList* output,float width,float height,float origin_x=0,float origin_y=0) {
-    output->PushClipRect(ImVec2(origin_x,origin_y),ImVec2(origin_x+width,origin_y+height),true);
+// clip: to the width x height box (the GamePad's list is clipped to its picture by gamepad_region instead)
+void draw(const std::vector<std::shared_ptr<const List>>& lists,ImDrawList* output,float width,float height,float origin_x=0,float origin_y=0,bool clip=true) {
+    if(clip)output->PushClipRect(ImVec2(origin_x,origin_y),ImVec2(origin_x+width,origin_y+height),true);
+    else output->PushClipRect(ImVec2(origin_x-4096,origin_y-4096),ImVec2(origin_x+width+4096,origin_y+height+4096),false);
     Blend blend=Blend::Alpha;
     for(const auto& list:lists)for(const auto& command:list->commands) {
         float base_width=list->screen==1?854.f:1280.f,base_height=list->screen==1?480.f:720.f;
@@ -123,8 +125,11 @@ void frame() {
     if(!gamepad)gamepad=std::make_unique<ImDrawList>(ImGui::GetDrawListSharedData());
     gamepad->_ResetForNewFrame();
     gamepad->PushTexture(ImGui::GetIO().Fonts->TexRef);
-    gamepad->PushClipRect(ImVec2(0,0),ImVec2(854,480),false);
-    draw(drc,gamepad.get(),854,480);
+    // (not clipped to its 854x480 box here: a GamePad picture of another shape, aspect.h "GamePad picture
+    // fills its window", shows what reaches past it, a veil over the whole screen; gamepad_region clips
+    // to the picture)
+    gamepad->PushClipRect(ImVec2(-4096,-4096),ImVec2(4096+854,4096+480),false);
+    draw(drc,gamepad.get(),854,480,0,0,false);
     gamepad->PopClipRect();gamepad->PopTexture();
 }
 ImDrawData* gamepad_frame(float width,float height) {
@@ -143,6 +148,8 @@ ImDrawData* gamepad_region(float target_width,float target_height,float x,float 
     for(auto& command:scaled_gamepad->CmdBuffer) {
         command.ClipRect.x=ox+command.ClipRect.x*scale;command.ClipRect.z=ox+command.ClipRect.z*scale;
         command.ClipRect.y=oy+command.ClipRect.y*scale;command.ClipRect.w=oy+command.ClipRect.w*scale;
+        command.ClipRect.x=std::max(command.ClipRect.x,x);command.ClipRect.z=std::min(command.ClipRect.z,x+width);
+        command.ClipRect.y=std::max(command.ClipRect.y,y);command.ClipRect.w=std::min(command.ClipRect.w,y+height);
     }
     gamepad_data.Clear();gamepad_data.Valid=true;gamepad_data.DisplaySize=ImVec2(target_width,target_height);
     gamepad_data.FramebufferScale=ImVec2(1,1);gamepad_data.Textures=&ImGui::GetPlatformIO().Textures;

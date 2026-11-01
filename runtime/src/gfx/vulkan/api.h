@@ -22,6 +22,8 @@ void copy_to_scan(uint32_t colorBuffer, uint32_t target);  // target: 1 = TV, 4 
 void swap();
 void set_frame_aspect(float a);  // aspect ratio of the TV picture from the next frame on (aspect.cpp)
 bool target_aspect_factors(uint32_t w, uint32_t h, float& kx, float& ky);
+void set_frame_drc_aspect(float a);  // aspect ratio of the GamePad picture from the next frame on (aspect.cpp)
+bool target_drc_factors(uint32_t w, uint32_t h, float& kx, float& ky);  // the GamePad's targets
 uint64_t frames_completed();
 // even frame delivery (backend.cpp; interp_pacing.h EvenSchedule), render thread: the next swap's
 // intended frame interval (ns, 0: none) and whether it is an in-between frame; the steady-clock time

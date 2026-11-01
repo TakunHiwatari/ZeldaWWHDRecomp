@@ -40,6 +40,9 @@ struct Backend {
     void (*peek_retire)();         // complete submitted depth-peek copies now (render thread, while idle)
     void (*set_frame_aspect)(float a);
     bool (*target_aspect_factors)(uint32_t w, uint32_t h, float& kx, float& ky);
+    // the GamePad picture at its window's shape (aspect.cpp; Vulkan only, nullptr elsewhere)
+    void (*set_frame_drc_aspect)(float a);
+    bool (*target_drc_factors)(uint32_t w, uint32_t h, float& kx, float& ky);
     uint64_t (*frames_completed)();
     void (*with_autorelease_pool)(void (*fn)());
     void (*set_tv_format)(uint32_t gx2Format, bool tv);
@@ -141,6 +144,12 @@ inline void peek_z(const uint32_t* cells, uint32_t words) { g_backend->peek_z(ce
 inline void peek_retire() { if (g_backend->peek_retire) g_backend->peek_retire(); }
 inline void set_frame_aspect(float a) { g_backend->set_frame_aspect(a); }
 inline bool target_aspect_factors(uint32_t w, uint32_t h, float& kx, float& ky) { return g_backend->target_aspect_factors(w, h, kx, ky); }
+inline void set_frame_drc_aspect(float a) { if (g_backend->set_frame_drc_aspect) g_backend->set_frame_drc_aspect(a); }
+inline bool target_drc_factors(uint32_t w, uint32_t h, float& kx, float& ky) {
+    if (g_backend->target_drc_factors) return g_backend->target_drc_factors(w, h, kx, ky);
+    kx = ky = 1.0f;
+    return false;
+}
 inline uint64_t frames_completed() { return g_backend->frames_completed(); }
 inline void with_autorelease_pool(void (*fn)()) { g_backend->with_autorelease_pool(fn); }
 inline void set_tv_format(uint32_t f, bool tv) { g_backend->set_tv_format(f, tv); }

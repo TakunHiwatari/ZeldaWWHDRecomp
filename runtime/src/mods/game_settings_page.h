@@ -226,7 +226,9 @@ public:
     std::vector<Command> draw(const std::vector<Row>& rows, const std::vector<std::string>& tab_labels) const {
         std::vector<Command> out;
         const float dx = -(1.0f - ease_out(slide_)) * (kWinX + kWinW + 100);
-        out.push_back(rect(0, 0, 1280, 720, 0x0A140A00u | uint32_t(std::lround(0x70 * slide_))));  // the items page dims
+        // the items page dims (past the 16:9 screen, as the notebook's veil: a GamePad picture of another
+        // shape shows more, aspect.h "GamePad picture fills its window")
+        out.push_back(rect(-400, -200, 2080, 1120, 0x0A140A00u | uint32_t(std::lround(0x70 * slide_))));
         const size_t from = out.size();
         out.push_back(box("nb:window", kWinX, kWinY, kWinW, kWinH));
         out.push_back(text(kWinX + 56, kWinY + 30, 42, kInk, bold(texts.title)));

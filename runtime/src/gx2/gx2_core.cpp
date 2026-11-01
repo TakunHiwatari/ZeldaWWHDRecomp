@@ -729,6 +729,9 @@ static void execute_one(Op op, const uint32* p, uint32 n) {
     case OP_SUBMITTED_UNIFORMS:
         set_active_snapshot(n >= 2 ? (submitted::Snapshot*)(uintptr_t(p[0]) | (uint64_t(p[1]) << 32)) : nullptr);
         return;
+    case OP_DRC_ASPECT:
+        if (n) render::set_frame_drc_aspect(gx2::bitsf(p[0]));
+        return;
     case OP_CALL: execute_op(op, p, n); return;
     case OP_SET_REGS: case OP_SET_PROJ_REGS: kind = rprof::kOpRegs; break;
     case OP_DRAW: case OP_DRAW_INDEXED: kind = rprof::kOpDraw; rprof::classify_draw(); break;
@@ -839,8 +842,9 @@ static void execute_op(Op op, const uint32* p, uint32 n) {
         uint32 v[16];
         memcpy(v, p + 1, sizeof v);
         float kx, ky;
-        if (n == 17 && render::target_aspect_factors(g_regs[mmCB_COLOR0_TILE] & 0xFFFF, g_regs[mmCB_COLOR0_FRAG], kx, ky))
-            for (int i = 0; i < 4; i++) {  // rows x and y: the 16:9 layout space centred in the wider picture
+        if (n == 17 && (render::target_aspect_factors(g_regs[mmCB_COLOR0_TILE] & 0xFFFF, g_regs[mmCB_COLOR0_FRAG], kx, ky) ||
+                        render::target_drc_factors(g_regs[mmCB_COLOR0_TILE] & 0xFFFF, g_regs[mmCB_COLOR0_FRAG], kx, ky)))
+            for (int i = 0; i < 4; i++) {  // (the GamePad's picture alike, at its own factors)  // rows x and y: the 16:9 layout space centred in the wider picture
                 v[i] = fbits(bitsf(v[i]) / kx);
                 v[4 + i] = fbits(bitsf(v[4 + i]) / ky);
             }
@@ -870,7 +874,8 @@ static void execute_op(Op op, const uint32* p, uint32 n) {
         break;
     case OP_LAYOUT_ROOT: {
         float kx, ky;
-        aspect::layout_root_target(p[0], render::target_aspect_factors(g_regs[mmCB_COLOR0_TILE] & 0xFFFF, g_regs[mmCB_COLOR0_FRAG], kx, ky));
+        aspect::layout_root_target(p[0], render::target_aspect_factors(g_regs[mmCB_COLOR0_TILE] & 0xFFFF, g_regs[mmCB_COLOR0_FRAG], kx, ky),
+                                   render::target_drc_factors(g_regs[mmCB_COLOR0_TILE] & 0xFFFF, g_regs[mmCB_COLOR0_FRAG], kx, ky));
         break;
     }
     case OP_SETUP_CONTEXT:
@@ -1399,6 +1404,16 @@ HLE(gx2, GX2SwapScanBuffers) {
     }
     gfx::display_read_gamepad_ui(); // read-only; no guest reads outside auto or a pending pause view
     float a = aspect::on_swap();  // aspect ratio of the next frame (game projections, render targets)
+    {  // the GamePad picture's (aspect.cpp drc_on_swap), when it changes
+        static float drcSent = 16.0f / 9.0f;
+        const float d = aspect::drc_on_swap();
+        if (d != drcSent) {
+            drcSent = d;
+            uint32 db;
+            memcpy(&db, &d, 4);
+            emit_host(OP_DRC_ASPECT, {db});
+        }
+    }
     uint32 ab;
     memcpy(&ab, &a, 4);
     // the frame drew no new logic step (an interpolation hold pass): for the render-thread profiler

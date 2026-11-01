@@ -3627,7 +3627,8 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
            ex = hi(br & 0x7fff, sx, width),
            ey = hi((br >> 16) & 0x7fff, sy, height);
   float ax, ay;
-  if (aspect::content_clip() && target_aspect_factors(r[mmCB_COLOR0_TILE] & 0xFFFF, r[mmCB_COLOR0_FRAG], ax, ay))
+  if (aspect::content_clip() && (target_aspect_factors(r[mmCB_COLOR0_TILE] & 0xFFFF, r[mmCB_COLOR0_FRAG], ax, ay) ||
+                                 target_drc_factors(r[mmCB_COLOR0_TILE] & 0xFFFF, r[mmCB_COLOR0_FRAG], ax, ay)))
     aspect::panes::clip(width, height, ax, ay, x, y, ex, ey);
   if (ex <= x || ey <= y) {
     end_encoder();

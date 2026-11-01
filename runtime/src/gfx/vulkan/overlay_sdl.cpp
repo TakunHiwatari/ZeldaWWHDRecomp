@@ -7,6 +7,7 @@
 #ifdef WWHD_SDL_HOST
 #include "backend.h"
 #include "gfx/display_modes.h"
+#include "aspect.h"
 #include "settings.h"
 #include "stereo.h"
 #include "input.h"
@@ -315,6 +316,7 @@ void load_saved_options() {
     if (saved("touchControls", {})) gfx::g_touch_controls = num("touchControls") != 0;
     touch_options::load(v);
 #endif
+    if (saved("drcFill", {"WWHD_DRC_FILL"})) aspect::set_drc_fill(num("drcFill") != 0);  // (aspect.h)
     gfxvk::load_saved_stereo_hdr();  // shared with the AppKit host (init_appkit)
     if (saved("resScale", {"WWHD_RES_SCALE"}))  // (RedotOS: at most 1.5x, the top panel's 1920x1080)
         gfxvk::set_res_scale(redotos::kBuild ? std::min(1.5f, (float)num("resScale")) : (float)num("resScale"));
