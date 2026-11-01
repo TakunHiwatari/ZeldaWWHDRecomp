@@ -54,9 +54,9 @@ inline float pass_fraction(int phase, int n, bool exact) {
     return phase < n ? float(phase + 1) / float(n + 1) : 1.0f;
 }
 
-// Frame rates frame interpolation offers: 40, 60, 120, 240 (anything else rounds down to one of
-// them; below 40, 60)
-inline int valid_fps(int f) { return f >= 240 ? 240 : f >= 120 ? 120 : f >= 60 ? 60 : f >= 40 ? 40 : 60; }
+// Frame rates frame interpolation offers: 40, 60, 90, 120, 240 (anything else rounds down to one of
+// them; below 40, 60). 90 fps draws 2 in-between frames per step (3 frames a step).
+inline int valid_fps(int f) { return f >= 240 ? 240 : f >= 120 ? 120 : f >= 90 ? 90 : f >= 60 ? 60 : f >= 40 ? 40 : 60; }
 
 // 40 fps: 3 logic steps over 4 frames (a frame every 1.5 vsyncs of 59.94 Hz, 25.03 ms). In each
 // group of 3 steps one step gets an in-between frame (its logic pass blended, its record pass
@@ -122,13 +122,13 @@ inline bool even_on_display(int fps, int hz) {
 
 // The frame rate drawn for a chosen one on a display with refresh rate hz (0: unknown) when
 // presenting waits for the display's vsync: the highest offered rate the display can show (a
-// 144 Hz display gets 120, a 90 Hz one 60), never below 60. Without vsync, or with the rate unknown,
+// 144 Hz display gets 120, a 90 Hz one 90), never below 60. Without vsync, or with the rate unknown,
 // the chosen rate.
 inline int cap_fps(int fps, int hz, bool vsync) {
     fps = valid_fps(fps);
     if (!vsync || hz <= 0) return fps;
     if (is_fps40(fps)) return fps;  // 40 fps is drawn on any display (even_on_display says if it looks even)
-    const int shown = hz >= 238 ? 240 : hz >= 118 ? 120 : 60;  // (119.88 Hz and 239.76 Hz modes count)
+    const int shown = hz >= 238 ? 240 : hz >= 118 ? 120 : hz >= 88 ? 90 : 60;  // (119.88, 239.76 and 89.91 Hz modes count)
     return std::min(fps, shown);
 }
 

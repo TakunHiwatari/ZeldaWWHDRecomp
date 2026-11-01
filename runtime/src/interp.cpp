@@ -44,6 +44,7 @@ namespace interp {class NativeResumeBoundaryIssuer {public:static void after_ser
 #include "interp_joints.h"
 #include "interp_nodraw.h"
 #include "interp_pacing.h"
+#include "gx2/vsync_pacing.h"
 #include "interp_sploosh.h"
 #include "mods/fast_forward.h"
 #include "guest_addr.h"
@@ -110,8 +111,8 @@ static bool performance_reports() {
     return on;
 }
 
-// Output frame rate with interpolation: 40, 60, 120 or 240 (in-between frames per step: fps/30 - 1;
-// at 40 fps one per three steps, pacing::is_fps40). WWHD_INTERP_FPS=40|60|120|240 sets it at start (and switches interpolation on); it wins over the
+// Output frame rate with interpolation: 40, 60, 90, 120 or 240 (in-between frames per step: fps/30 - 1;
+// at 40 fps one per three steps, pacing::is_fps40). WWHD_INTERP_FPS=40|60|90|120|240 sets it at start (and switches interpolation on); it wins over the
 // saved choice and is not saved.
 using pacing::valid_fps;
 static const int g_env_fps = [] { const char* e = getenv("WWHD_INTERP_FPS"); return e ? valid_fps(atoi(e)) : 0; }();
@@ -177,16 +178,17 @@ bool fps40() { return interp_on() && pacing::is_fps40(output_fps()); }
 // in-between frames per logic step of the current mode (true 60: its one half pass; 40 fps: at most
 // one, in one step of three)
 int in_between() { return interp_on() ? (fps40() ? 1 : output_fps() / 30 - 1) : true60::enabled() ? 1 : 0; }
-// frames drawn per logic step: 1 (30 fps), 2 (60 fps, true 60), 4 (120 fps), 8 (240 fps); at 40 fps
+// frames drawn per logic step: 1 (30 fps), 2 (60 fps, true 60), 3 (90 fps), 4 (120 fps), 8 (240 fps); at 40 fps
 // the most a step has (2; 4 frames per 3 steps: frame_ns, vsync_granule_ticks)
 int frames_per_step() { return in_between() + 1; }
 // the drawn frame interval: two 59.94 Hz vsyncs over the frames of a step (16.68 ms at 60 fps), 1.5
 // vsyncs at 40 fps (25.03 ms)
 int64_t frame_ns() { return fps40() ? pacing::frame_40(2 * 16'683'333LL) : 16'683'333LL * 2 / std::max(1, frames_per_step()); }
-// the virtual vsync's ticks (quarter 59.94 Hz vsyncs) per drawn frame: 4 (30/60 fps, true 60), 6 (40),
-// 2 (120), 1 (240)
-uint32_t vsync_granule_ticks() { return fps40() ? 6 : interp_on() ? uint32_t(8 / std::max(2, frames_per_step())) : 4; }
-static const char* fps_name(int f) { return f == 240 ? "240 fps" : f == 120 ? "120 fps" : f == 40 ? "40 fps" : "60 fps"; }
+// the virtual vsync's ticks (twelfths of a 59.94 Hz vsync, vsync_pacing::kTicksPerVsync) per drawn
+// frame: 12 (30/60 fps, true 60), 18 (40), 8 (90), 6 (120), 3 (240)
+constexpr uint32_t kTicks = uint32_t(vsync_pacing::kTicksPerVsync), kStepTicks = 2 * kTicks;
+uint32_t vsync_granule_ticks() { return fps40() ? kTicks * 3 / 2 : interp_on() ? kStepTicks / uint32_t(std::max(2, frames_per_step())) : kTicks; }
+static const char* fps_name(int f) { return f == 240 ? "240 fps" : f == 120 ? "120 fps" : f == 90 ? "90 fps" : f == 40 ? "40 fps" : "60 fps"; }
 // 40 fps looks even only on a 40, 80 or 120 Hz display (pacing::even_on_display); elsewhere the
 // frames are shown for 1 and 2 refreshes in turn. They are still drawn (the game logic is the same);
 // the log and the settings say so. Logged once per display rate while 40 fps is chosen.
@@ -202,7 +204,7 @@ static void note_display_40() {
 void set_enabled(bool v) {
     if (v) true60::set_enabled(false);
     g_on = v;
-    LOG("[interp] frame interpolation %s", v ? (fps() == 240 ? "on (240 fps)" : fps() == 120 ? "on (120 fps)" : fps() == 40 ? "on (40 fps)" : "on (60 fps)") : "off");
+    LOG("[interp] frame interpolation %s", v ? (fps() == 240 ? "on (240 fps)" : fps() == 120 ? "on (120 fps)" : fps() == 90 ? "on (90 fps)" : fps() == 40 ? "on (40 fps)" : "on (60 fps)") : "off");
     note_display_40();
 }
 void set_fps(int f) {
@@ -232,7 +234,11 @@ void toggle_fps(int f) {
 const char* mode_name() {
     if (mode() != 1) return mode() == 2 ? "true 60" : "30 fps";
     const int f = fps(), out = output_fps();
-    if (out < f) return f == 240 ? (out == 120 ? "240 fps (120 shown)" : "240 fps (60 shown)") : "120 fps (60 shown)";
+    if (out < f) {
+        static char shown[40];
+        snprintf(shown, sizeof shown, "%s (%d shown)", fps_name(f), out);
+        return shown;
+    }
     return fps_name(f);
 }
 
@@ -240,10 +246,10 @@ const char* mode_name() {
 // the virtual vsync itself ticks 2/4 times as fast (vsync_granule_ticks(), gx2_core.cpp) and the interval is
 // halved in those ticks, so every mode keeps the formula (and 30/60 fps their exact timing).
 uint32_t effective_swap_interval(uint32_t game) { return enabled() ? std::max<uint32_t>(1, game / 2) : game; }
-// a logic step on the virtual vsync, in ticks: the frames of a step at their swap interval (8 for the
-// game's swap interval of 2; at 40 fps 8 as well, not frames x granule)
+// a logic step on the virtual vsync, in ticks: the frames of a step at their swap interval (24 for the
+// game's swap interval of 2; at 40 fps 24 as well, not frames x granule)
 uint64_t step_ticks(uint32_t game) {
-    return fps40() ? 8ull * effective_swap_interval(game) : uint64_t(frames_per_step()) * effective_swap_interval(game) * vsync_granule_ticks();
+    return fps40() ? uint64_t(kStepTicks) * effective_swap_interval(game) : uint64_t(frames_per_step()) * effective_swap_interval(game) * vsync_granule_ticks();
 }
 
 namespace {
@@ -1540,7 +1546,7 @@ static void set_paced(int f, bool on, int src) {
     paced_src(f) = src;
     // a saved value that equals the default is logged with the start values; any other change now
     if (changed || (src != kPacedSaved && g_paced_start_logged.load()))
-        LOG("[interp] keep game speed at %s %s (%s)", f > 60 ? "120/240 fps" : "60 fps", on ? "on" : "off", paced_src_name(src));
+        LOG("[interp] keep game speed at %s %s (%s)", f > 60 ? "90/120/240 fps" : "60 fps", on ? "on" : "off", paced_src_name(src));
 }
 void set_paced_interpolation_at(int f, bool on) { set_paced(f, on, kPacedChanged); }
 void load_paced_interpolation_at(int f, bool on) { set_paced(f, on, kPacedSaved); }
@@ -1747,8 +1753,9 @@ static int plan_step() {
     if (n > 1 && paced() && interp_on()) {
         n = pacing::plan_in_between(n, kPacedBudget.count(), std::chrono::duration_cast<std::chrono::nanoseconds>(g_logic_avg).count(),
                                     std::chrono::duration_cast<std::chrono::nanoseconds>(g_hold_avg).count());
-        // even frame delivery: only counts that divide the display's refreshes per step evenly
-        if (g_even_pacing && present_vsync() && display_hz() > 0)
+        // even frame delivery: only counts that divide the display's refreshes per step evenly (not at
+        // 90 fps, the one rate chosen knowing it can't be even on a 120 Hz screen: it keeps its 3 frames)
+        if (g_even_pacing && present_vsync() && display_hz() > 0 && output_fps() != 90)
             n = pacing::even_in_between(n, int(std::lround(display_hz() * std::chrono::duration<double>(kPacedStep).count())));
         g_paced_planned += n;
     }

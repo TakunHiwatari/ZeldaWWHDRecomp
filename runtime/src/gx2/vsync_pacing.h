@@ -24,11 +24,17 @@
 
 namespace vsync_pacing {
 
-// The clock: ticks (quarter vsyncs) since the epoch, advanced by `shift` nanoseconds. Times are
+// Ticks per 59.94 Hz vsync on the game's virtual vsync (gx2_core.cpp, interp.cpp): 12, so a logic step
+// (two vsyncs, 24 ticks) divides into the frames of every interpolated rate: 2 (60 fps, granule 12),
+// 3 (90 fps, 8), 4 (120 fps, 6), 8 (240 fps, 3), and 40 fps's 1.5 vsyncs (18). (It was 4, quarter
+// vsyncs, before 90 fps: the 3 frames of a step don't divide 8 ticks.)
+inline constexpr uint64_t kTicksPerVsync = 12;
+
+// The clock: ticks (kTicksPerVsync per vsync) since the epoch, advanced by `shift` nanoseconds. Times are
 // nanoseconds since the epoch on the vsync's clock.
 struct Clock {
     int64_t period;      // one vsync (59.94 Hz: 16'683'333 ns)
-    uint64_t perVsync;   // ticks per vsync (4)
+    uint64_t perVsync;   // ticks per vsync (kTicksPerVsync; tests use their own)
     uint64_t index(int64_t t, int64_t shift) const { return t + shift <= 0 ? 0 : uint64_t(t + shift) * perVsync / uint64_t(period); }
     // the time tick starts (the first time index() returns it)
     int64_t time(uint64_t tick, int64_t shift) const { return int64_t((tick * uint64_t(period) + perVsync - 1) / perVsync) - shift; }

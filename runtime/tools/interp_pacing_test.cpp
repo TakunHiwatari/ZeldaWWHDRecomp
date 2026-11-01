@@ -109,11 +109,14 @@ static void test_cap() {
     CHECK(cap_fps(240, 240, true) == 240);
     CHECK(cap_fps(240, 239, true) == 240);  // 239.76 Hz modes
     CHECK(cap_fps(120, 119, true) == 120);  // 119.88 Hz
-    CHECK(cap_fps(120, 90, true) == 60);    // 90 Hz phones: 60 (frames per step must be 2, 4 or 8)
+    CHECK(cap_fps(120, 90, true) == 90);    // 90 Hz phones: 90 (3 frames per step)
+    CHECK(cap_fps(90, 120, true) == 90);    // 90 fps on 120 Hz: drawn (shown unevenly: 1, 1, 2 refreshes)
+    CHECK(cap_fps(90, 60, true) == 60);
     CHECK(cap_fps(60, 30, true) == 60);     // never below 60
     CHECK(cap_fps(240, 0, true) == 240);    // unknown rate: as chosen
     CHECK(cap_fps(240, 60, false) == 240);  // no vsync (mailbox, immediate): as chosen
-    CHECK(cap_fps(100, 240, true) == 60);   // invalid choices round down
+    CHECK(cap_fps(100, 240, true) == 90);   // invalid choices round down
+    CHECK(cap_fps(80, 240, true) == 60);
 }
 
 static void test_plan_and_next() {
@@ -956,6 +959,8 @@ static void test_steps_40() {
     const auto ms = [](double v) { return [v](int) { return int64_t(v * 1e6); }; };
     const int64_t from = 3'000 * kMs;
     CHECK(valid_fps(40) == 40);
+    CHECK(valid_fps(90) == 90);
+    CHECK(valid_fps(100) == 90);
     CHECK(valid_fps(50) == 40);
     CHECK(valid_fps(30) == 60);  // (below 40: 60, as before)
     CHECK(cap_fps(40, 60, true) == 40);   // drawn on any display
