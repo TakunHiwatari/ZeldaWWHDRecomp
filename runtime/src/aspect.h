@@ -37,6 +37,11 @@ void layout_root_target(uint32_t root, bool tv, bool drc = false);   // render t
 void set_drc_window_aspect(float a);
 bool drc_fill();                    // the option (settings.ini drcFill; WWHD_DRC_FILL=0/1 wins)
 void set_drc_fill(bool on);
+// The GamePad screen at 1x and 30 fps (gfx/drc_lite.h; settings.ini drcLite, WWHD_DRC_LITE=0/1 wins;
+// on by default on RedotOS). drc_lite_wanted: the option, a GamePad window, and not Off-TV Play (game thread).
+bool drc_lite();
+void set_drc_lite(bool on);
+bool drc_lite_wanted();
 float drc_on_swap();                // main thread, GX2SwapScanBuffers: the GamePad aspect the render thread switches to
 float drc_game();                   // the GamePad aspect the game thread lays out with this frame
 void set_content_clip(bool clip);

@@ -51,6 +51,7 @@
 #include "platform/perf_hint.h"
 #include "platform/thread_sampler.h"
 #include "render_prof.h"
+#include "gfx/drc_lite.h"
 
 using namespace Latte;
 
@@ -581,6 +582,14 @@ static void emit_host(Op op, std::initializer_list<uint32> payload) {
     std::lock_guard<std::recursive_mutex> lk(g_exec_mutex);
     host::with_autorelease_pool([&] { execute_one(op, payload.begin(), (uint32)payload.size()); });
 }
+void frame_begin(bool hold, bool drcLite) { emit_host(OP_FRAME_KIND, {hold ? 1u : 0u, drcLite ? 1u : 0u}); }
+// the GamePad screen at 30 fps (gfx/drc_lite.h): a hold pass's work for the GamePad's buffers is skipped
+static bool drc_target_now() {
+    return g_regs[mmCB_COLOR0_BASE] && drc_lite::shaped(g_regs[mmCB_COLOR0_TILE] & 0xFFFF, g_regs[mmCB_COLOR0_FRAG]);
+}
+static bool drc_surface(uint32 surface) {  // a GX2Surface (or a color buffer, which starts with one)
+    return drc_lite::shaped(ld32(surface + 4), ld32(surface + 8));
+}
 
 #ifdef WWHD_HAS_VULKAN
 static gfxvk::BackgroundCheckpoint& background_cache_checkpoint() {
@@ -732,6 +741,10 @@ static void execute_one(Op op, const uint32* p, uint32 n) {
     case OP_DRC_ASPECT:
         if (n) render::set_frame_drc_aspect(gx2::bitsf(p[0]));
         return;
+    case OP_FRAME_KIND:
+        drc_lite::hold.store(n >= 1 && p[0], std::memory_order_relaxed);
+        drc_lite::on.store(n >= 2 && p[1], std::memory_order_relaxed);
+        return;
     case OP_CALL: execute_op(op, p, n); return;
     case OP_SET_REGS: case OP_SET_PROJ_REGS: kind = rprof::kOpRegs; break;
     case OP_DRAW: case OP_DRAW_INDEXED: kind = rprof::kOpDraw; rprof::classify_draw(); break;
@@ -778,21 +791,32 @@ static void execute_op(Op op, const uint32* p, uint32 n) {
     switch (op) {
     case OP_NOP: break;
     case OP_SET_REGS: apply_regs(p[0], p + 1, n - 1); break;
-    case OP_DRAW: render::draw(g_regs, p[0], p[1], 0, 0, p[2], p[3]); break;
-    case OP_DRAW_INDEXED: render::draw(g_regs, p[0], p[1], p[2], p[3], p[4], p[5]); break;
+    case OP_DRAW:
+        if (drc_lite::skip() && drc_target_now()) break;  // (gfx/drc_lite.h: a hold pass's GamePad work)
+        render::draw(g_regs, p[0], p[1], 0, 0, p[2], p[3]);
+        break;
+    case OP_DRAW_INDEXED:
+        if (drc_lite::skip() && drc_target_now()) break;
+        render::draw(g_regs, p[0], p[1], p[2], p[3], p[4], p[5]);
+        break;
     case OP_CLEAR_COLOR: {
         const uint32* q = p + kColorBufferWords;
         float rgba[4] = {bitsf(q[0]), bitsf(q[1]), bitsf(q[2]), bitsf(q[3])};
-        render::clear_color(g_regs, unpack_struct(p, kColorBufferWords, 0), rgba);
+        uint32 cb = unpack_struct(p, kColorBufferWords, 0);
+        if (drc_lite::skip() && drc_surface(cb)) break;
+        render::clear_color(g_regs, cb, rgba);
         break;
     }
     case OP_CLEAR_DEPTH: {
         const uint32* q = p + kDepthBufferWords;
-        render::clear_depth_stencil(g_regs, unpack_struct(p, kDepthBufferWords, 0), bitsf(q[0]), q[1], q[2]);
+        uint32 db = unpack_struct(p, kDepthBufferWords, 0);
+        if (drc_lite::skip() && drc_surface(db)) break;
+        render::clear_depth_stencil(g_regs, db, bitsf(q[0]), q[1], q[2]);
         break;
     }
     case OP_CLEAR_BUFFERS: {
         uint32 cb = unpack_struct(p, kColorBufferWords, 0), db = unpack_struct(p + kColorBufferWords, kDepthBufferWords, 1);
+        if (drc_lite::skip() && drc_surface(cb)) break;
         const uint32* q = p + kColorBufferWords + kDepthBufferWords;
         float rgba[4] = {bitsf(q[0]), bitsf(q[1]), bitsf(q[2]), bitsf(q[3])};
         render::clear_color(g_regs, cb, rgba);
@@ -808,10 +832,14 @@ static void execute_op(Op op, const uint32* p, uint32 n) {
         const uint32* q = p + kSurfaceWords;
         uint32 dst = unpack_struct(q + 2, kSurfaceWords, 1);
         const uint32* r = q + 2 + kSurfaceWords;
+        if (drc_lite::skip() && drc_surface(dst)) break;
         render::copy_surface(src, q[0], q[1], dst, r[0], r[1]);
         break;
     }
-    case OP_COPY_TO_SCAN: render::copy_to_scan(unpack_struct(p, kColorBufferWords, 0), p[kColorBufferWords]); break;
+    case OP_COPY_TO_SCAN:
+        if (p[kColorBufferWords] == 4 && drc_lite::skip()) break;  // (the GamePad keeps its last logic step's picture)
+        render::copy_to_scan(unpack_struct(p, kColorBufferWords, 0), p[kColorBufferWords]);
+        break;
     case OP_CALL: execute((const uint32*)mem::ptr(p[0]), p[1] / 4); break;
     case OP_SET_CONTEXT: set_context(p[0]); break;
     case OP_INVALIDATE: render::invalidate(p[0], p[1], p[2]); break;

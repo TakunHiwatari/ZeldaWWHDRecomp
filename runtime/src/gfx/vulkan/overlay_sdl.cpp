@@ -317,6 +317,7 @@ void load_saved_options() {
     touch_options::load(v);
 #endif
     if (saved("drcFill", {"WWHD_DRC_FILL"})) aspect::set_drc_fill(num("drcFill") != 0);  // (aspect.h)
+    if (saved("drcLite", {"WWHD_DRC_LITE"})) aspect::set_drc_lite(num("drcLite") != 0);
     gfxvk::load_saved_stereo_hdr();  // shared with the AppKit host (init_appkit)
     if (saved("resScale", {"WWHD_RES_SCALE"}))  // (RedotOS: at most 1.5x, the top panel's 1920x1080)
         gfxvk::set_res_scale(redotos::kBuild ? std::min(1.5f, (float)num("resScale")) : (float)num("resScale"));

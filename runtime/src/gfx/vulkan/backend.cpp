@@ -4,6 +4,7 @@
 #include "platform/keycodes.h"
 #include "platform/redotos.h"
 #include "aspect.h"
+#include "gfx/drc_lite.h"
 #include "input_map.h"
 #include "atomic_temporary.h"
 #include "validation_diagnostics.h"
@@ -3794,7 +3795,8 @@ void swap() {
   evenPresentSwap = true;  // (repeated frames while a pipeline compiles are never held)
   try { timed_call(swapPhaseTiming[1],[&] { present(R.tv);return VK_SUCCESS; }); } catch (...) { evenPresentSwap = false; throw; }
   evenPresentSwap = false;
-  if (plan.drc_window)
+  // the GamePad screen at 30 fps (gfx/drc_lite.h): a hold pass leaves its window at the last logic step's picture
+  if (plan.drc_window && !drc_lite::skip())
     timed_call(swapPhaseTiming[2],[&] { present(R.drc);return VK_SUCCESS; });
   // Asynchronous presentation is retired by the ring's fences. Present dumps and captures
   // read back through flush(). Both window hosts: the AppKit host presents to its CAMetalLayers

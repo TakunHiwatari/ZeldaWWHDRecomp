@@ -24,6 +24,7 @@
 #include "aspect.h"
 #include "savestate.h"
 #include "gfx/stereo.h"
+#include "gfx/display_modes.h"
 #include "button_glyphs.h"
 #include "aspect_panes.h"
 #include "mods/cemu_pack.h"
@@ -192,6 +193,15 @@ std::atomic<int> g_drc_fill{[] {
 #endif
     return e ? (atoi(e) != 0) : kDefault;
 }()};
+std::atomic<int> g_drc_lite{[] {
+    const char* e = getenv("WWHD_DRC_LITE");
+#ifdef WWHD_REDOTOS
+    constexpr int kDefault = 1;  // (the Thor's GPU time goes to the top panel, gfx/drc_lite.h)
+#else
+    constexpr int kDefault = 0;
+#endif
+    return e ? (atoi(e) != 0) : kDefault;
+}()};
 uint64_t g_drc_changed_swap = 0;
 // the game plays Off-TV (hdInputManager +1D0 == 2, gamepad_ui_state.cpp): the 3D picture is the GamePad's
 bool off_tv_play() {
@@ -206,6 +216,16 @@ void set_drc_window_aspect(float a) {
     g_drc_window.store(q, std::memory_order_relaxed);
 }
 bool drc_fill() { return g_drc_fill.load(std::memory_order_relaxed) != 0; }
+bool drc_lite() { return g_drc_lite.load(std::memory_order_relaxed) != 0; }
+void set_drc_lite(bool on) {
+    if (g_drc_lite.exchange(on ? 1 : 0) != (on ? 1 : 0)) LOG("[aspect] GamePad screen at 1x and 30 fps: %s", on ? "on" : "off");
+}
+bool drc_lite_wanted() {
+    if (!drc_lite() || !gfx::g_has_drc_window.load(std::memory_order_relaxed)) return false;
+    static bool logged = false;
+    if (!logged) { logged = true; LOG("[aspect] GamePad screen at 1x and 30 fps (WWHD_DRC_LITE=0 turns it off)"); }
+    return !off_tv_play();
+}
 void set_drc_fill(bool on) {
     if (g_drc_fill.exchange(on ? 1 : 0) != (on ? 1 : 0)) LOG("[aspect] GamePad picture fills its window: %s", on ? "on" : "off");
 }

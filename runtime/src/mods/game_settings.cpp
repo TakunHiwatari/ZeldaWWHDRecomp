@@ -380,6 +380,18 @@ void register_screen() {
     }
     {
         Item it;
+        it.id = "screen.gamepad-lite", it.tab = "screen", it.label = "GamePad screen at 1x, 30 fps", it.kind = Kind::Toggle;
+        it.help = "The GamePad's menus and map at their original size and pace: GPU time goes to the TV picture.";
+        it.get = [] { return aspect::drc_lite() ? 1.0f : 0.0f; };
+        it.set = [](float v) {
+            aspect::set_drc_lite(v >= 0.5f);
+            hostui::set("drcLite", v >= 0.5f ? "1" : "0");
+        };
+        it.enabled = [] { return gfx::g_has_drc_window.load(); };
+        add(std::move(it));
+    }
+    {
+        Item it;
         it.id = "screen.boost-bar", it.tab = "screen", it.label = "Show boost bar", it.kind = Kind::Toggle;
         it.help = "The run/swim speed boost's stamina bar.";
         it.get = [] { return mods::move_speed_bar() ? 1.0f : 0.0f; };

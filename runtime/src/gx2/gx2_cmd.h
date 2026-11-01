@@ -53,6 +53,8 @@ enum Op : uint32_t {
     // host-only, never recorded: the GamePad picture's aspect ratio from the next frame on (aspect.cpp,
     // "GamePad picture fills its window")
     OP_DRC_ASPECT,
+    // host-only: a pass starts {hold pass, GamePad screen at 1x/30 fps (gfx/drc_lite.h)}
+    OP_FRAME_KIND,
     OP_COUNT
 };
 
@@ -82,6 +84,8 @@ uint32_t* regs();
 
 // execute a sequence of encoded commands
 void execute(const uint32_t* words, uint32_t count);
+// interp.cpp: a pass of the main loop starts (hold: an interpolation hold pass; drc_lite: gfx/drc_lite.h)
+void frame_begin(bool hold, bool drc_lite);
 
 // float <-> bits helpers for command payloads
 inline uint32_t fbits(float f) { uint32_t u; __builtin_memcpy(&u, &f, 4); return u; }

@@ -1,4 +1,6 @@
 #include "interp.h"
+#include "aspect.h"
+#include "gx2/gx2_cmd.h"
 #include "dsweep.h"
 #include "mods/story_native_restore_resume.h"
 namespace interp {class NativeResumeBoundaryIssuer {public:static void after_service(Cpu*c){story_native_restore_resume::LoadWindow::service_return(c);}};}
@@ -2003,6 +2005,7 @@ extern "C" void hook_0203593C(Cpu* c) {
         fx_ss_reset();
         reticle_reset();
     }
+    gx2::frame_begin(enabled() && g_hold_next, aspect::drc_lite_wanted());  // (gfx/drc_lite.h)
     if (!enabled() || !g_hold_next) {
         g_logic_steps++;
         true60_test::logic_step(g_logic_steps);

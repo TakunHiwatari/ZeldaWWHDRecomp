@@ -1592,6 +1592,10 @@ void tab_display() {
             hostui::post([v] { aspect::set_drc_fill(v); hostui::set("drcFill", v ? "1" : "0"); });
         help("The GamePad's picture takes its window's shape: menus keep their proportions in the middle and "
              "their backgrounds reach the edges, instead of black bars.");
+        if (check("GamePad screen at 1x, 30 fps", aspect::drc_lite(), &v))
+            hostui::post([v] { aspect::set_drc_lite(v); hostui::set("drcLite", v ? "1" : "0"); });
+        help("The GamePad's menus and map drawn at their original size and once per game update (30 a second), "
+             "leaving the GPU time to the TV picture.");
     }
     heading("Picture scaling");
     static const char *const f[] = {"Smooth", "Sharp", "Integer scale (pixel exact)"};
