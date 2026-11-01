@@ -851,12 +851,21 @@ void tab_graphics() {
     heading("Frame rate");
     int m = interp::mode(), f = interp::fps();
     if (radio("30 fps (original)", m == 0)) post_changed([] { interp::set_mode(0); });
+#ifdef WWHD_REDOTOS
+    for (int r : {60, 90, 120}) {  // (RedotOS: what the Thor's 120 Hz top panel shows, platform/redotos.h)
+#else
     for (int r : {40, 60, 120, 240}) {
+#endif
         ImGui::SameLine();
         char label[16];
         snprintf(label, sizeof label, "%d fps", r);
         if (radio(label, m == 1 && f == r)) post_changed([r] { interp::set_fps(r); interp::set_mode(1); });
     }
+#ifdef WWHD_REDOTOS
+    help("60, 90 and 120 fps: frame interpolation. The game logic keeps its 30 steps a second, and the\n"
+         "frames in between are drawn blended (1 in-between frame per step at 60 fps, 2 at 90 fps,\n"
+         "3 at 120 fps). The top screen runs at 120 Hz: 90 fps frames stay on it for 1 or 2 refreshes.");
+#else
     help("40, 60, 120 and 240 fps: frame interpolation. The game logic keeps its 30 steps a second, and the\n"
          "frames in between are drawn blended (1 in-between frame per step at 60 fps, 3 at 120 fps,\n"
          "7 at 240 fps). The display shows at most its refresh rate: higher choices draw that many.\n"
@@ -864,6 +873,7 @@ void tab_graphics() {
          "120 Hz screens (a Steam Deck set to 40 Hz or 80 Hz, phones with a 120 Hz panel).");
     if (radio("True 60 (experimental)", m == 2)) post_changed([] { interp::set_mode(2); });
     help("True 60 runs the game logic at 60 steps per second");
+#endif
     // the display's refresh rate, and what the chosen rate draws on it (interp::output_fps)
     if (const int hz = interp::display_hz(); hz > 0) {
         const int out = interp::output_fps();
@@ -921,10 +931,15 @@ void tab_graphics() {
          "on, the game logic still keeps 30 steps a second.)");
 
     heading("Internal resolution");
+#ifdef WWHD_REDOTOS  // (the Thor's 1920x1080 top panel: platform/redotos.h)
+    static const float scales[] = {1.0f, 1.5f};
+    static const char* const names[] = {"1x  (1280x720)", "1.5x  (1920x1080)"};
+#else
     static const float scales[] = {1.0f, 1.5f, 2.0f, 3.0f};
     static const char* const names[] = {"1x  (1280x720)", "1.5x  (1920x1080)", "2x  (2560x1440)", "3x  (3840x2160)"};
+#endif
     float cur = hostui::res_scale();
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < int(sizeof scales / sizeof scales[0]); i++) {
         if (i) ImGui::SameLine();
         float s = scales[i];
         if (radio(names[i], std::fabs(cur - s) < 0.01f)) post_changed([s] { hostui::set_res_scale(s); });

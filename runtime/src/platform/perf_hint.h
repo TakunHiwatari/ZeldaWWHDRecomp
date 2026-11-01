@@ -5,7 +5,9 @@
 #pragma once
 
 namespace perf_hint {
-void add_current_thread();  // a thread whose work makes the frames (render thread, game main thread, record worker)
+// a thread whose work makes the frames (render thread, game main thread, record worker); role: "game",
+// "render" or "record" (RedotOS places each on its own cores, see perf_hint.cpp)
+void add_current_thread(const char* role = nullptr);
 void remove_current_thread();  // such a thread before it ends (the hint session is made anew without it)
 void frame_done();          // render thread, once per presented frame
 // Android: 60 fps (frame interpolation) as chosen by the player. frame_done() pauses and resumes the

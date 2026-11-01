@@ -239,7 +239,7 @@ static cpu_set_t fastest_cores(int& count) {
     return set;
 }
 
-void add_current_thread() {
+void add_current_thread(const char*) {
     static const bool pin = [] { const char* e = getenv("WWHD_FAST_CORES"); return !e || atoi(e) != 0; }();
     if (pin) {
         int n = 0;
@@ -313,9 +313,65 @@ extern "C" JNIEXPORT void JNICALL Java_org_wwhdrecomp_wwhd_MemoryPressure_native
     memory_trim::request(level >= memory_trim::kFull ? memory_trim::kFull : memory_trim::kLight, source);
 }
 
+#elif defined(WWHD_REDOTOS) && defined(__linux__)
+// RedotOS (platform/redotos.h): the AYN Thor's SM8550 has one Cortex-X3 (cpu 7, 2.96 GHz), four
+// Cortex-A715/A710 (cpus 3-6, 2.8 GHz) and three Cortex-A510 (cpus 0-2). Its kernel runs the ondemand
+// governor, not schedutil, so the scheduler's energy model never moves a busy thread to the X3: the
+// frame threads stayed on the A715s while the X3 idled at 600 MHz. The render thread, whose CPU time
+// limits the frame rate (Outset's dock at 1x, 120 fps chosen: render thread 77 % of a core, game thread
+// 42 %, in-between frames 17 ms each), goes to the fastest core alone; the game thread and the record
+// worker to the next tier, so none shares the render thread's core and none lands on the small cores.
+// WWHD_FAST_CORES=0 leaves the scheduler's choice.
+#include <sched.h>
+#include <unistd.h>
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+#include "../runtime.h"
+namespace perf_hint {
+static std::vector<long> max_freqs() {
+    std::vector<long> freq;
+    for (int cpu = 0; cpu < CPU_SETSIZE && cpu < 64; cpu++) {
+        char path[96];
+        snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", cpu);
+        FILE* f = fopen(path, "r");
+        if (!f) break;
+        long v = 0;
+        if (fscanf(f, "%ld", &v) != 1) v = 0;
+        fclose(f);
+        freq.push_back(v);
+    }
+    return freq;
+}
+void add_current_thread(const char* role) {
+    static const bool pin = [] { const char* e = getenv("WWHD_FAST_CORES"); return !e || atoi(e) != 0; }();
+    if (!pin || !role) return;
+    const std::vector<long> freq = max_freqs();
+    long best = 0, second = 0;
+    for (long v : freq) best = std::max(best, v);
+    for (long v : freq) if (v < best) second = std::max(second, v);
+    if (best <= 0 || second <= 0) return;  // one kind of core: nothing to choose
+    const bool game = !strcmp(role, "render");  // (the fastest core: see above)
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    int n = 0;
+    for (size_t cpu = 0; cpu < freq.size(); cpu++)
+        if (game ? freq[cpu] == best : freq[cpu] == second) { CPU_SET(cpu, &set); n++; }
+    if (!n) return;
+    const bool ok = sched_setaffinity(0, sizeof set, &set) == 0;
+    LOG("[perf] %s thread %d on the %d core(s) at %ld MHz: %s", role, gettid(), n, (game ? best : second) / 1000,
+        ok ? "yes" : "refused");
+}
+void remove_current_thread() {}
+void frame_done() {}
+bool fps60_chosen() { return false; }
+void set_fps60_chosen(bool) {}
+}  // namespace perf_hint
 #else
 namespace perf_hint {
-void add_current_thread() {}
+void add_current_thread(const char*) {}
 void remove_current_thread() {}
 void frame_done() {}
 bool fps60_chosen() { return false; }

@@ -6,9 +6,15 @@
 
 namespace game_settings_graphics {
 
-// Internal resolution: the Settings window's four scales
+// Internal resolution: the Settings window's four scales (RedotOS: the two the AYN Thor's 1920x1080
+// top panel and its Adreno 740 suit, platform/redotos.h)
+#ifdef WWHD_REDOTOS
+inline constexpr float kScales[] = {1.0f, 1.5f};
+inline constexpr const char* kScaleNames[] = {"1x (1280x720)", "1.5x (1920x1080)"};
+#else
 inline constexpr float kScales[] = {1.0f, 1.5f, 2.0f, 3.0f};
 inline constexpr const char* kScaleNames[] = {"1x (1280x720)", "1.5x (1920x1080)", "2x (2560x1440)", "3x (3840x2160)"};
+#endif
 inline constexpr size_t kScaleCount = sizeof kScales / sizeof kScales[0];
 // the choice for a scale: the nearest one (a scale set some other way shows as its neighbour)
 inline int scale_choice(float scale) {
@@ -19,20 +25,29 @@ inline int scale_choice(float scale) {
 }
 
 // Frame rate: interp::mode() 0 (30 fps), 1 (frame interpolation at interp::fps()), 2 (true 60)
+// (RedotOS: 30, 60, 90 and 120 fps, the rates the Thor's 120 Hz top panel shows; no True 60)
+#ifdef WWHD_REDOTOS
+inline constexpr const char* kRateNames[] = {"30 fps (original)", "60 fps", "90 fps", "120 fps"};
+inline constexpr int kRates[] = {30, 60, 90, 120};  // the interpolated choices' fps (index 1..3)
+inline constexpr int kRateCount = 4, kTrue60 = -1, kRate60 = 1;
+#else
 inline constexpr const char* kRateNames[] = {"30 fps (original)", "40 fps", "60 fps", "120 fps", "240 fps", "True 60"};  // (experimental: the Settings window says so; the page's plate is narrow)
 inline constexpr int kRates[] = {30, 40, 60, 120, 240};  // the interpolated choices' fps (index 1..4)
-inline constexpr int kRateCount = 6, kTrue60 = 5;
+inline constexpr int kRateCount = 6, kTrue60 = 5, kRate60 = 2;
+#endif
+inline constexpr int kInterpRates = int(sizeof kRates / sizeof kRates[0]);
 inline int rate_choice(int mode, int fps) {
-    if (mode == 2) return kTrue60;
+    if (mode == 2) return kTrue60 >= 0 ? kTrue60 : kRate60;  // (RedotOS: true 60, set elsewhere, shows as 60)
     if (mode != 1) return 0;
-    for (int i = 1; i < 5; i++)
+    for (int i = 1; i < kInterpRates; i++)
         if (kRates[i] == fps) return i;
-    return 2;  // (an fps the menu doesn't offer: shown as 60)
+    return kRate60;  // (an fps the menu doesn't offer: shown as 60)
 }
 struct Rate { int mode, fps; };  // fps 0: keep the interpolation's
 inline Rate rate_of(int choice) {
     if (choice <= 0 || choice >= kRateCount) return {0, 0};
     if (choice == kTrue60) return {2, 0};
+    if (choice >= kInterpRates) return {0, 0};
     return {1, kRates[choice]};
 }
 

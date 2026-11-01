@@ -18,6 +18,7 @@
 #include "platform/dual_display.h"
 #include "runtime.h"
 #include "platform/gaming_mode.h"
+#include "platform/redotos.h"
 #include "platform/touch_options.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -108,6 +109,30 @@ void save_display() {
     load_locked();
     save_display_locked();
 }
+// RedotOS (platform/redotos.h): the GamePad window full screen on a display other than the TV window's
+// (the Thor's bottom panel), as the GamePad sat beside the TV. Asked before the window is shown, so it
+// maps there in full screen; sway's game mode also moves windows titled "GamePad" to that panel.
+// WWHD_REDOTOS_DRC_WINDOWED=1 leaves it a plain window.
+void place_drc_on_second_display(SDL_Window* w) {
+    if (getenv("WWHD_REDOTOS_DRC_WINDOWED")) return;
+    // SDL lists the displays in SDL_VIDEO_DISPLAY_PRIORITY's order, which RedotOS's game mode sets to
+    // the top panel, then the bottom one: the TV window has the first (a just-created window's own
+    // display isn't known on Wayland yet), the GamePad the next
+    int count = 0;
+    SDL_DisplayID* displays = SDL_GetDisplays(&count);
+    const SDL_DisplayID target = displays && count >= 2 ? displays[1] : 0;
+    SDL_free(displays);
+    if (!target) {
+        LOG("[display] RedotOS: one display only; the GamePad window stays a window");
+        return;
+    }
+    SDL_SetWindowPosition(w, SDL_WINDOWPOS_CENTERED_DISPLAY(target), SDL_WINDOWPOS_CENTERED_DISPLAY(target));
+    SDL_SetWindowFullscreenMode(w, nullptr);  // borderless at the display's own size
+    if (!SDL_SetWindowFullscreen(w, true))
+        LOG("[display] RedotOS: GamePad window full screen failed: %s", SDL_GetError());
+    const char* name = SDL_GetDisplayName(target);
+    LOG("[display] RedotOS: GamePad window full screen on display %u (%s)", unsigned(target), name ? name : "?");
+}
 // show or hide the GamePad window to match the mode (main thread)
 void apply_drc_window() {
     SDL_Window* w = gfxvk::R.drc.window;
@@ -116,6 +141,7 @@ void apply_drc_window() {
     const bool want = gfx::drc_window_wanted();
     const bool shown = !(SDL_GetWindowFlags(w) & SDL_WINDOW_HIDDEN);
     if (want && !shown && !getenv("WWHD_HIDDEN_WINDOWS")) {
+        if (redotos::kBuild) place_drc_on_second_display(w);
         SDL_ShowWindow(w);
         gfxvk::R.drc.visible = true;
     } else if (!want && shown) {
@@ -263,8 +289,9 @@ bool apply_startup_fullscreen(bool saved) {
     if (!tv) return false;
     const bool hidden = SDL_GetWindowFlags(tv) & SDL_WINDOW_HIDDEN;
     const bool wanted = gfx::display_fullscreen_env() ? atoi(getenv("WWHD_FULLSCREEN")) != 0 : saved;
-    const bool apply = gfx::display_start_fullscreen(saved, hidden) ||
-        (hidden && gaming_mode::active() && wanted);
+    // (RedotOS: the TV window is hidden until init's end, backend.cpp, and SDL applies this when it shows)
+    const bool apply = gfx::display_start_fullscreen(saved, hidden && !redotos::kBuild) ||
+        (hidden && (gaming_mode::active() || redotos::kBuild) && wanted);
     const bool requested = apply && SDL_SetWindowFullscreen(tv, true);
     if (hidden && requested)
         LOG("[display] TV full screen requested while hidden; SDL defers the switch until shown");
@@ -289,7 +316,8 @@ void load_saved_options() {
     touch_options::load(v);
 #endif
     gfxvk::load_saved_stereo_hdr();  // shared with the AppKit host (init_appkit)
-    if (saved("resScale", {"WWHD_RES_SCALE"})) gfxvk::set_res_scale((float)num("resScale"));
+    if (saved("resScale", {"WWHD_RES_SCALE"}))  // (RedotOS: at most 1.5x, the top panel's 1920x1080)
+        gfxvk::set_res_scale(redotos::kBuild ? std::min(1.5f, (float)num("resScale")) : (float)num("resScale"));
     if (saved("aoMode", {"WWHD_AO_MODE", "WWHD_NO_AO_QUIRK"})) gfxvk::set_ao_mode((int)num("aoMode"));
     if (saved("aoHires", {"WWHD_AO_HIRES"})) gfxvk::set_ao_hires(num("aoHires") != 0);
     if (saved("aniso", {"WWHD_ANISO"})) gfxvk::set_aniso(num("aniso") != 0);
@@ -301,6 +329,11 @@ void load_saved_options() {
     if (saved("fxaa", {"WWHD_FXAA"})) gfxvk::set_fxaa(num("fxaa") != 0);
     if (saved("interpFps", {"WWHD_INTERP_FPS"})) interp::set_fps((int)num("interpFps"));
     if (saved("fps60", {"WWHD_INTERP", "WWHD_TRUE60", "WWHD_INTERP_FPS"})) interp::set_mode((int)num("fps60"));
+    else if (redotos::kBuild && !env_set({"WWHD_INTERP", "WWHD_TRUE60", "WWHD_INTERP_FPS"})) {
+        // RedotOS: frame interpolation at the top panel's 120 Hz until a rate is chosen
+        if (!saved("interpFps", {"WWHD_INTERP_FPS"})) interp::set_fps(redotos::kDefaultFps);
+        interp::set_mode(1);
+    }
     if (saved("fps60Paced", {"WWHD_INTERP_PACED"})) interp::load_paced_interpolation_at(60, num("fps60Paced") != 0);
     if (saved("fpsHighPaced", {"WWHD_INTERP_PACED"})) interp::load_paced_interpolation_at(120, num("fpsHighPaced") != 0);
     if (saved("scaleFilter", {"WWHD_SCALE_FILTER"})) gfxvk::set_scale_filter((int)num("scaleFilter"));
@@ -331,8 +364,9 @@ void load_saved_options() {
 #ifndef __ANDROID__  // always full screen there
     // TV window: full screen as it was left (tv_fullscreen_changed); test runs with hidden windows
     // only log it
-    const auto defaults = gaming_mode::defaults(gaming_mode::active(), g_mode, true,
+    auto defaults = gaming_mode::defaults(gaming_mode::active(), g_mode, true,
         v.count("tvFullScreen") && v.at("tvFullScreen") == "1", v.count("tvFullScreen") != 0);
+    if (redotos::kBuild && !v.count("tvFullScreen")) defaults.fullscreen = true;  // RedotOS: the top panel
     apply_startup_fullscreen(defaults.fullscreen);
     if (const char* reason = gaming_mode::reason()) {
         int window_count = 0;

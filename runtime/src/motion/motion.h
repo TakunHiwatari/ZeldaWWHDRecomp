@@ -45,7 +45,11 @@ const char* source_label(int s);
 int source_from_id(const std::string& id);  // -1 if unknown
 
 struct Settings {
+#ifdef WWHD_REDOTOS
+    int source = kController;      // RedotOS: the Thor's built-in pad has a gyro (platform/redotos.h)
+#else
     int source = kOff;
+#endif
     Tuning tuning;                 // sensitivity, invert (all sources) and axis mode (controller sources)
     float mouse_degrees = 0.1f;    // mouse source: degrees the controller "turned" per mouse point (then sensitivity)
     std::string dsu_host = "127.0.0.1";

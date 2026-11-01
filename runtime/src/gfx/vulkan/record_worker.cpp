@@ -84,7 +84,7 @@ void RecordWorker::run() {
     const bool boost = !forcedSlow && !no_record_boost();
     if (boost) {
         host::boost_thread_priority();
-        perf_hint::add_current_thread();
+        perf_hint::add_current_thread("record");
     }
     std::fprintf(stderr,
         "[R5 isolation] no_record_boost=%u legacy_publish=%u forced_slow=%u boost_requested=%u\n",

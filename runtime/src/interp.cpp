@@ -1589,7 +1589,9 @@ constexpr auto kPacedBudget = std::chrono::nanoseconds(kPacedStep + std::chrono:
 // WWHD_INTERP_EVEN_PACING=0/1 wins. The interval of the frame being swapped: the step's length over
 // its planned frames (60 fps and true 60: 16.68 ms; paced 120/240 fps: over the frames this step
 // plans); 0 (frames go out as they come) at 30 fps.
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(WWHD_REDOTOS)
+// (RedotOS: the Thor's render thread is the limit, as on phones; frames that were ready 13-20 ms
+// apart stayed 2 or 3 refreshes of its 120 Hz panel)
 constexpr bool kEvenPacingDefault = true;
 #else
 constexpr bool kEvenPacingDefault = false;

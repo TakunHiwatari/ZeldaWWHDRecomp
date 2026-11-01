@@ -2,6 +2,7 @@
 #include "vertex_cpu_policy.h"
 #include "dynres.h"
 #include "platform/keycodes.h"
+#include "platform/redotos.h"
 #include "input_map.h"
 #include "atomic_temporary.h"
 #include "validation_diagnostics.h"
@@ -4592,7 +4593,7 @@ static void init_device(std::vector<const char *> extensions,
   // starts with the device); WWHD_VK_RECORD_WORKER takes precedence (record_worker.cpp)
   {
     std::string value;
-    bool defaultWorker=record_worker_default();
+    bool defaultWorker=record_worker_default()||redotos::kBuild;  // (RedotOS: the Thor's render thread limits the frame rate)
 #ifdef __ANDROID__
     defaultWorker=defaultWorker||quest_theater::device();
 #endif
@@ -5125,7 +5126,11 @@ void init() {
 #endif
                                       (hidden_windows() ? SDL_WINDOW_HIDDEN : 0);
 #endif
-  R.tv.window = SDL_CreateWindow("Wind Waker HD — Vulkan", 1280, 720, windowFlags);
+  // RedotOS (platform/redotos.h): the TV window is made hidden and shown once its full screen is
+  // asked for (end of init), so sway maps it full screen; a window that was mapped first and asked
+  // afterwards stayed tiled under game mode's rules
+  R.tv.window = SDL_CreateWindow("Wind Waker HD — Vulkan", 1280, 720,
+                                 windowFlags | (redotos::kBuild ? SDL_WINDOW_HIDDEN : 0));
   if (!R.tv.window)
     exception_report::raise(SDL_GetError());
 #ifdef __ANDROID__
@@ -5176,6 +5181,7 @@ void init() {
 #ifdef __ANDROID__
   if (quest_theater::active()) stereo::set_mode(stereo::Off); // opt in using the theater's 3D button
 #endif
+  if (redotos::kBuild && !hidden_windows()) SDL_ShowWindow(R.tv.window);  // (made hidden above)
 }
 #endif
 void save_renderer_caches() {
@@ -5497,7 +5503,11 @@ static bool gamepad_touch(const SDL_Event& event) {
       }
     }
     if (drcId && event.button.windowID == drcId) {
-      if (!drc_window_point(event.button.x, event.button.y, tx, ty)) return true;  // outside the picture
+      const bool inside = drc_window_point(event.button.x, event.button.y, tx, ty);
+      static const bool trace = getenv("WWHD_TOUCH_TRACE") != nullptr;  // debug: GamePad window presses
+      if (trace) LOG("[touch] GamePad window press at %.0f,%.0f (%s) -> %.3f,%.3f%s", event.button.x, event.button.y,
+                     event.button.which == SDL_TOUCH_MOUSEID ? "touch" : "mouse", tx, ty, inside ? "" : " (outside the picture)");
+      if (!inside) return true;  // outside the picture
       touchHeld = TouchIn::DrcWindow;
     } else if (event.button.windowID == tvId && !overlay::captures()) {
       float nx, ny;

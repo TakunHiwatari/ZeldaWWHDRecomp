@@ -1,5 +1,6 @@
 // Controls mapping model, JSON persistence and evaluation (see input_map.h).
 #include "input_map.h"
+#include "platform/redotos.h"
 
 #include "platform/keycodes.h"
 #include "platform/host.h"
@@ -300,6 +301,13 @@ Mapping Mapping::defaults() {
     };
     for (int a = 0; a < kActionCount; a++) m.pad[a] = pads[a];
     apply_face_layout(m, FaceLayout::kPosition);
+#ifdef WWHD_REDOTOS
+    // RedotOS (platform/redotos.h): the Thor's face buttons are printed A/B/X/Y in the Nintendo layout,
+    // so the game's own prompts match them; the pad (InputPlumber's DualSense Edge) would otherwise
+    // get PlayStation shapes and L1/R1 names
+    m.prompts = Mapping::Prompts::kOriginal;
+    m.shoulder_names = Mapping::ShoulderNames::kNintendo;
+#endif
     return m;
 }
 
@@ -801,6 +809,7 @@ void store_view(Mapping& m, const Mapping& view, int index) {
 
 bool setup_offer_due(const Mapping& m, const std::string& guid, const std::string& name, bool is_virtual) {
     if (is_virtual || (guid.empty() && name.empty())) return false;
+    if (redotos::builtin_pad(name.c_str())) return false;  // RedotOS: the shared bindings are the Thor's
     if (profile_index(m, guid, name) >= 0) return false;
     const std::string key = controller_key(guid, name);
     return std::find(m.setup_declined.begin(), m.setup_declined.end(), key) == m.setup_declined.end();
@@ -1059,13 +1068,14 @@ std::string to_json(const Mapping& m) {
         o += "    " + quote(action_id(a)) + ": " + (m.pad[a] == kPadNone ? std::string("null") : quote(pad_id(m.pad[a])));
         o += a + 1 < kActionCount ? ",\n" : "\n";
     }
-    // button prompts: written only when not the default, as face_layout
+    // button prompts: written only when not the default, as face_layout (RedotOS, whose defaults are
+    // not Automatic: always, so a chosen Automatic stays)
     static const char* const kPromptIds[] = {"auto", "original", "xbox", "playstation"};
     static const char* const kShoulderIds[] = {"auto", "nintendo", "numbered", "xbox"};
     std::string prompts;
-    if (m.prompts != Mapping::Prompts::kAuto)
+    if (m.prompts != Mapping::Prompts::kAuto || redotos::kBuild)
         prompts += std::string(",\n    \"button_prompts\": \"") + kPromptIds[(int)m.prompts] + "\"";
-    if (m.shoulder_names != Mapping::ShoulderNames::kAuto)
+    if (m.shoulder_names != Mapping::ShoulderNames::kAuto || redotos::kBuild)
         prompts += std::string(",\n    \"shoulder_names\": \"") + kShoulderIds[(int)m.shoulder_names] + "\"";
     if (!m.prompt_colours) prompts += ",\n    \"button_colours\": false";
     if (!m.prompt_text_colours) prompts += ",\n    \"button_text_colours\": false";
@@ -1214,13 +1224,15 @@ bool from_json(const std::string& text, Mapping& out, std::string* error) {
             if (p->s == "original") m.prompts = Mapping::Prompts::kOriginal;
             else if (p->s == "xbox") m.prompts = Mapping::Prompts::kXbox;
             else if (p->s == "playstation") m.prompts = Mapping::Prompts::kPlayStation;
-            else if (p->s != "auto") warn += "unknown button_prompts \"" + p->s + "\"; ";
+            else if (p->s == "auto") m.prompts = Mapping::Prompts::kAuto;  // (RedotOS's default is Original)
+            else warn += "unknown button_prompts \"" + p->s + "\"; ";
         }
         if (const Json* n = op->get("shoulder_names"); n && n->type == Json::Str) {
             if (n->s == "nintendo") m.shoulder_names = Mapping::ShoulderNames::kNintendo;
             else if (n->s == "numbered") m.shoulder_names = Mapping::ShoulderNames::kNumbered;
             else if (n->s == "xbox") m.shoulder_names = Mapping::ShoulderNames::kXbox;
-            else if (n->s != "auto") warn += "unknown shoulder_names \"" + n->s + "\"; ";
+            else if (n->s == "auto") m.shoulder_names = Mapping::ShoulderNames::kAuto;
+            else warn += "unknown shoulder_names \"" + n->s + "\"; ";
         }
         if (const Json* c = op->get("button_colours"); c && c->type == Json::Bool) m.prompt_colours = c->b;
         if (const Json* c = op->get("button_text_colours"); c && c->type == Json::Bool) m.prompt_text_colours = c->b;
