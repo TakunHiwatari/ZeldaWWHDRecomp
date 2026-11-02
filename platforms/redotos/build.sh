@@ -4,8 +4,22 @@
 #
 #   platforms/redotos/build.sh            recompile (when the game code changed) + configure + build + stage
 #   JOBS=N platforms/redotos/build.sh     parallel jobs (default: 12; GAMECODE_JOBS=4 of them game code)
-#   RUNTIME_OPT=-O3 RUNTIME_TUNE=cortex-x3 RUNTIME_LTO=thin RUNTIME_PGO=gen|<file.profdata>
+#   RUNTIME_OPT=-O3 RUNTIME_TUNE=cortex-x3 RUNTIME_LTO=thin RUNTIME_PGO=gen|<file.profdata>|none
 #                                         code generation for the runtime only (CMakeLists.txt WWHD_RUNTIME_*)
+#
+# Default: -O3, tuned for the Cortex-X3 (the render thread's core), ThinLTO and profile-guided
+# optimisation with RUNTIME_PROFILE (default <work>/zeldawwhd/pgo/wwhd-runtime.profdata) when it exists.
+# On the Thor that cut the render thread's CPU time per frame by 18-19% in Dragon Roost cavern and
+# Outset (6.61 -> 5.43 and 5.53 -> 4.47 ms at 720p 120 fps). RUNTIME_LTO= RUNTIME_PGO=none RUNTIME_OPT=
+# RUNTIME_TUNE= builds as upstream does.
+#
+# Making the profile (after larger runtime changes; a stale one only optimises less):
+#   RUNTIME_PGO=gen RUNTIME_PGO_RESOURCE_DIR=<clang resource dir with libclang_rt.profile-aarch64.a> \
+#     platforms/redotos/build.sh                      (the instrumented build writes /tmp/wwhd-pgo/*.profraw
+#                                                      when the game quits)
+#   play or bench the usual scenes on the Thor with that binary (forest, cavern, Outset, Windfall,
+#   Forest Haven; 720p 120 and 1080p 60), then on the PC:
+#   llvm-profdata merge -o <work>/zeldawwhd/pgo/wwhd-runtime.profdata <the .profraw files>
 #
 # Needs the player's own game code, code/cking.rpx of The Wind Waker HD (USA,
 # version 0): tools/recomp/recomp.py turns it into C at build time. Nothing from
@@ -31,6 +45,15 @@ GEN_DIR=${GEN_DIR:-$WORK/zeldawwhd/gen}
 BUILD_DIR=${BUILD_DIR:-$WORK/zeldawwhd/build}
 STAGE_DIR=${STAGE_DIR:-$WORK/alarm-tree/build/zeldawwhd/stage}
 JOBS=${JOBS:-12}
+RUNTIME_PROFILE=${RUNTIME_PROFILE:-$WORK/zeldawwhd/pgo/wwhd-runtime.profdata}
+RUNTIME_OPT=${RUNTIME_OPT--O3}
+RUNTIME_TUNE=${RUNTIME_TUNE-cortex-x3}
+RUNTIME_LTO=${RUNTIME_LTO-thin}
+if [ -z "${RUNTIME_PGO+x}" ]; then
+	if [ -f "$RUNTIME_PROFILE" ]; then RUNTIME_PGO=$RUNTIME_PROFILE
+	else echo "note: no runtime profile at $RUNTIME_PROFILE: building without PGO" >&2; RUNTIME_PGO=; fi
+fi
+[ "$RUNTIME_PGO" = none ] && RUNTIME_PGO=
 [ -d "$REDOTOS_SYSROOT/usr/lib" ] || { echo "no sysroot at $REDOTOS_SYSROOT" >&2; exit 1; }
 [ -f "$WWHD_RPX" ] || { echo "no game code at $WWHD_RPX (set WWHD_RPX)" >&2; exit 1; }
 # Host tools first (python for the recompiler and the configure-time generators, git).
@@ -69,7 +92,8 @@ cmake -G Ninja -S "$SRC" -B "$BUILD_DIR" \
 	-DWWHD_RUNTIME_OPT="${RUNTIME_OPT-}" \
 	-DWWHD_RUNTIME_TUNE="${RUNTIME_TUNE-}" \
 	-DWWHD_RUNTIME_LTO="${RUNTIME_LTO-}" \
-	-DWWHD_RUNTIME_PGO="${RUNTIME_PGO-}"
+	-DWWHD_RUNTIME_PGO="${RUNTIME_PGO-}" \
+	-DWWHD_RUNTIME_PGO_RESOURCE_DIR="${RUNTIME_PGO_RESOURCE_DIR-}"
 nice -n 10 cmake --build "$BUILD_DIR" --target wwhd wwhd-extract -j "$JOBS"
 
 # 3. Stage: /usr/lib/zeldawwhd/{wwhd,wwhd-extract}; the launcher is the package's.

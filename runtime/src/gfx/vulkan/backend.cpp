@@ -5728,7 +5728,14 @@ static bool android_end_task() {
 // with the GamePad window open the close button of the TV window did nothing. Closing the GamePad
 // window only hides it (WWHD_NO_GAMEPAD=1 starts without it).
 // Settings > Quit Game ends the game the same way (hostui::quit: SDL_EVENT_QUIT).
+#ifdef WWHD_PGO_GEN
+extern "C" int __llvm_profile_write_file(void);
+#endif
 static void quit_game() {
+#ifdef WWHD_PGO_GEN
+  // instrumented build (WWHD_RUNTIME_PGO=gen): _Exit skips the profile runtime's atexit writer
+  LOG("[pgo] profile written: %d", __llvm_profile_write_file());
+#endif
   ss::save_last_session(1500);  // the "Last session" state (a few KB; skipped outside gameplay)
   audio::finish_dump();  // _Exit bypasses atexit handlers
   screenshot::finish();  // the screenshots taken are written first
