@@ -806,7 +806,19 @@ void create_surface_image(Surface* s, bool forRendering, VkExtent3D explicitExte
     VkImageUsageFlags usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if(!s->fmt.compressed&&(features&attachment))usage|=s->fmt.depth?VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT:VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    imageInfo.flags=(cube?VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT:0)|VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+    // experiment: WWHD_VK_IMAGE_FORMAT_LIST=1 names the one view format (VkImageFormatListCreateInfo) instead of
+    // leaving the image mutable to any format: every view of these images uses s->fmt.pixel, and Turnip turns
+    // off UBWC (the Adreno's framebuffer compression) for a mutable image without a format list
+    // (1: every image; 2: colour images only; 3: depth images only; 4: render targets (attachment usage) only)
+    static const int formatListMode = getenv("WWHD_VK_IMAGE_FORMAT_LIST") ? atoi(getenv("WWHD_VK_IMAGE_FORMAT_LIST")) : 0;
+    const bool attachmentUsage = (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0;
+    // (WWHD_VK_FORMAT_LIST_SKIP=f[,f...]: VkFormat numbers kept mutable, for bisecting)
+    static const char* const formatListSkip = getenv("WWHD_VK_FORMAT_LIST_SKIP");
+    char fmtKey[16]; std::snprintf(fmtKey, sizeof fmtKey, ",%u,", unsigned(s->fmt.pixel));
+    const bool skipFormat = formatListSkip && std::strstr((std::string(",") + formatListSkip + ",").c_str(), fmtKey);
+    const bool formatList = skipFormat ? false : formatListMode == 1 || (formatListMode == 2 && !s->fmt.depth) || (formatListMode == 3 && s->fmt.depth) ||
+                            (formatListMode == 4 && attachmentUsage);
+    imageInfo.flags=(cube?VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT:0)|(formatList?0:VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT);
     // volumes are render targets too (the game renders its colour-grading volumes slice by slice): their
     // slices get 2D attachment views (layer_view)
     if(threeD&&R.imageView2DOn3DImage&&(usage&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))imageInfo.flags|=VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;

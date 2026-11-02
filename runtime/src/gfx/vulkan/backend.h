@@ -1,4 +1,5 @@
 #pragma once
+#include <source_location>
 #include "vertex_format_policy.h"
 #include "loader.h"
 #include "barrier_state.h"
@@ -282,7 +283,8 @@ VkDescriptorSet texture_stage_smoke_bind(const uint32_t* registers,
 void defer_buffer(Buffer buffer);
 void defer_surface_image(VkImage image,VkDeviceMemory memory,std::vector<VkImageView> views);
 VkCommandBuffer command_buffer();
-void end_encoder();
+// (debug: WWHD_VK_PASS_BREAKS=1 counts the render passes it ends by call site, logged every 600 frames)
+void end_encoder(std::source_location where = std::source_location::current());
 void gpu_begin_render_scope(const std::array<Surface*,8>&,Surface*,const uint32_t*,uint32_t,uint32_t,uint32_t);
 void gpu_count_render_draw();
 GpuScopeToken gpu_begin_feedback_scope(const Surface&);

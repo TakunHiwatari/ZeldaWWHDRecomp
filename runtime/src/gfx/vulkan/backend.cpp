@@ -1,3 +1,5 @@
+#include <source_location>
+#include <map>
 #include "background_shaders.h"
 #include "vertex_cpu_policy.h"
 #include "dynres.h"
@@ -1048,7 +1050,11 @@ static void report_gpu_pass_timestamps(double frames) {
   std::sort(order.begin(),order.begin()+gpuScopeBucketCount,[](uint32_t a,uint32_t b) {
     return gpuScopeBuckets[a].intervalNs>gpuScopeBuckets[b].intervalNs;
   });
-  for(uint32_t rank=0;rank<std::min(gpuScopeBucketCount,8u);++rank) {
+  // debug: WWHD_VK_GPU_PASS_TOP=n reports the n costliest scopes (default 8)
+  static const uint32_t top=getenv("WWHD_VK_GPU_PASS_TOP")?uint32_t(std::max(1,atoi(getenv("WWHD_VK_GPU_PASS_TOP")))):8u;
+  double totalNs=0;for(uint32_t i=0;i<gpuScopeBucketCount;++i) totalNs+=gpuScopeBuckets[i].intervalNs;
+  if(top!=8u) LOG("[vulkan GPU scopes] %u buckets, %.3f ms/frame in all scopes (intervals, may overlap)",gpuScopeBucketCount,totalNs/1e6/frames);
+  for(uint32_t rank=0;rank<std::min(gpuScopeBucketCount,top);++rank) {
     const auto& b=gpuScopeBuckets[order[rank]];const auto& m=b.metadata;
     char formats[128]{};size_t used=0;
     for(uint32_t i=0;i<m.colors.size();++i) if(m.colors[i]!=VK_FORMAT_UNDEFINED)
@@ -1172,8 +1178,27 @@ GpuScopeToken gpu_begin_feedback_scope(const Surface& source) {
   return begin_gpu_scope(metadata);
 }
 void gpu_end_feedback_scope(GpuScopeToken token) { end_gpu_scope(token); }
-void end_encoder() {
+static void count_pass_break(const std::source_location& where) {
+  static const bool on = getenv("WWHD_VK_PASS_BREAKS") && atoi(getenv("WWHD_VK_PASS_BREAKS")) != 0;
+  if (!on) return;
+  static std::map<std::string, uint64_t> counts;
+  static uint64_t since = 0;
+  const char* file = std::strrchr(where.file_name(), '/');
+  counts[std::string(file ? file + 1 : where.file_name()) + ":" + std::to_string(where.line()) + " " + where.function_name()]++;
+  if (!since) since = R.frame;
+  if (R.frame - since >= 600) {
+    const double frames = double(R.frame - since);
+    std::vector<std::pair<uint64_t, std::string>> v;
+    for (auto& [k, n] : counts) v.push_back({n, k});
+    std::sort(v.rbegin(), v.rend());
+    for (size_t i = 0; i < v.size() && i < 12; ++i) LOG("[vulkan pass breaks] %.2f/frame %s", v[i].first / frames, v[i].second.c_str());
+    counts.clear();
+    since = R.frame;
+  }
+}
+void end_encoder(std::source_location where) {
   if (R.rendering) {
+    count_pass_break(where);
     end_pass(R.cmd);
     R.rendering = false;
     R.passTracked = false;
