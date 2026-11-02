@@ -4,6 +4,8 @@
 #
 #   platforms/redotos/build.sh            recompile (when the game code changed) + configure + build + stage
 #   JOBS=N platforms/redotos/build.sh     parallel jobs (default: 12; GAMECODE_JOBS=4 of them game code)
+#   RUNTIME_OPT=-O3 RUNTIME_TUNE=cortex-x3 RUNTIME_LTO=thin RUNTIME_PGO=gen|<file.profdata>
+#                                         code generation for the runtime only (CMakeLists.txt WWHD_RUNTIME_*)
 #
 # Needs the player's own game code, code/cking.rpx of The Wind Waker HD (USA,
 # version 0): tools/recomp/recomp.py turns it into C at build time. Nothing from
@@ -63,7 +65,11 @@ cmake -G Ninja -S "$SRC" -B "$BUILD_DIR" \
 	`# a game-code file takes 1-3 GB at -O3: 24 at once ran a 23 GB PC out of memory` \
 	-DWWHD_GAMECODE_JOBS="${GAMECODE_JOBS:-4}" \
 	-DCMAKE_C_FLAGS="$cpu_flags" \
-	-DCMAKE_CXX_FLAGS="$cpu_flags"
+	-DCMAKE_CXX_FLAGS="$cpu_flags" \
+	-DWWHD_RUNTIME_OPT="${RUNTIME_OPT-}" \
+	-DWWHD_RUNTIME_TUNE="${RUNTIME_TUNE-}" \
+	-DWWHD_RUNTIME_LTO="${RUNTIME_LTO-}" \
+	-DWWHD_RUNTIME_PGO="${RUNTIME_PGO-}"
 nice -n 10 cmake --build "$BUILD_DIR" --target wwhd wwhd-extract -j "$JOBS"
 
 # 3. Stage: /usr/lib/zeldawwhd/{wwhd,wwhd-extract}; the launcher is the package's.
