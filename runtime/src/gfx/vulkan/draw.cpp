@@ -1,3 +1,4 @@
+#include <mutex>
 #include "vertex_cpu_policy.h"
 #include <set>
 #include <tuple>
@@ -2283,6 +2284,24 @@ bool resolve_targets(const uint32_t* r, vk::Shader* ps, DrawTargets& t) {
   auto& depth = t.depth;
   const uint32_t guestWidth = colors[0] ? colors[0]->width : 0;
   const uint32_t guestHeight = colors[0] ? colors[0]->height : 0;
+  // debug: WWHD_TARGET_TRACE=WxH[,WxH...] logs each pixel shader drawing into a colour target of that guest
+  // size, once per shader and size (the passes behind a GPU scope of WWHD_VK_GPU_PASS_TIMESTAMPS)
+  static const char* const targetTrace = getenv("WWHD_TARGET_TRACE");
+  if (targetTrace && colors[0]) {
+    char want[32];
+    std::snprintf(want, sizeof want, "%ux%u", guestWidth, guestHeight);
+    const char* hit = std::strstr(targetTrace, want);
+    if (hit && (hit == targetTrace || hit[-1] == ',') && (hit[std::strlen(want)] == 0 || hit[std::strlen(want)] == ',')) {
+      static std::mutex mu;
+      static std::unordered_set<uint64_t> seen;
+      const uint32_t psAddr = r[mmSQ_PGM_START_PS] << 8;
+      std::lock_guard<std::mutex> lk(mu);
+      if (seen.insert((uint64_t(psAddr) << 32) | (guestWidth << 16) | guestHeight).second)
+        LOG("[target trace] %s: ps %08X vs %08X kind %d targets %d%s; frame %llu; colour 0 %08X format %u scale %.2f",
+            want, psAddr, r[mmSQ_PGM_START_VS] << 8, int(ps->kind), __builtin_popcount(mask), depth ? " + depth" : "",
+            (unsigned long long)R.frame, colors[0]->addr, unsigned(colors[0]->format), colors[0]->scale);
+    }
+  }
   if (aoPrivateReplay && colors[0]) {
     auto& ao = ao_private();
     ao.source = colors[0]->addr;

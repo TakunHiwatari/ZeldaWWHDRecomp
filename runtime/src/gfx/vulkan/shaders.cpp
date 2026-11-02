@@ -1066,6 +1066,19 @@ Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, ui
         fprintf(stderr, "[vulkan] shader %08X: %s\n", address, shader->error.c_str());
         return remember(shader);
     }
+    // debug: WWHD_VK_DUMP_PS=addr[,addr...] (hex, as [target trace] logs them) writes those pixel shaders'
+    // GLSL to <cwd>/ps_<addr>_<n>.glsl, one file per variant
+    if (!vertex) {
+        static const char* const dumpPs = getenv("WWHD_VK_DUMP_PS");
+        char want[16];
+        std::snprintf(want, sizeof want, "%08X", address);
+        if (dumpPs && strcasestr(dumpPs, want)) {
+            static std::atomic<int> n{0};
+            char path[64];
+            std::snprintf(path, sizeof path, "ps_%s_%d.glsl", want, n++);
+            if (FILE* f = fopen(path, "w")) { fputs(shader->glsl.c_str(), f); fclose(f); }
+        }
+    }
     // Final GLSL identity: aliasing, the SPIR-V cache and pending compiles use
     // it, so the text can be released once the compile has been requested.
     shader->sourceId = shader_source_id(shader->glsl);
