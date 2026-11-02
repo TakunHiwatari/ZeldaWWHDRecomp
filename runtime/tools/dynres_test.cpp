@@ -26,7 +26,61 @@ static Window win(double fps, double share, double target = 30, double seconds =
     return w;
 }
 
+// undoNoGain (RedotOS): a step down that brought no more frames is taken back
+static void no_gain_tests() {
+    // CPU-bound at 120 with a busy GPU: down, no gain, back up, and the next try waits 4 s, then longer
+    {
+        Controller c;
+        c.undoNoGain = true;
+        c.reset(lowest_level(0.5f));
+        Decision d = c.decide(win(85, 0.95, 120));
+        CHECK(d.changed && c.level == 1);
+        d = c.decide(win(85, 0.95, 120));  // settling
+        CHECK(!d.judged && c.level == 1);
+        d = c.decide(win(86, 0.93, 120));  // +1%: no gain
+        CHECK(d.changed && c.level == 0 && c.noGainHold == Controller::kNoGainHoldBase);
+        c.decide(win(85, 0.95, 120));      // settling
+        for (int i = 0; i < 6; i++) CHECK(!c.decide(win(85, 0.95, 120)).changed);  // up to 3.5 s: waiting
+        d = c.decide(win(85, 0.95, 120));  // 4 s: tries again
+        CHECK(d.changed && c.level == 1);
+        c.decide(win(85, 0.95, 120));
+        d = c.decide(win(85, 0.95, 120));
+        CHECK(d.changed && c.level == 0 && c.noGainHold == 2 * Controller::kNoGainHoldBase);
+    }
+    // GPU-bound at 60: the step helps (+6%), so it stays and goes on down while still missing
+    {
+        Controller c;
+        c.undoNoGain = true;
+        c.reset(lowest_level(0.75f));
+        Decision d = c.decide(win(52, 0.97, 60));
+        CHECK(d.changed && c.level == 1);
+        c.decide(win(56, 0.96, 60));            // settling
+        d = c.decide(win(56.8, 0.96, 60, 1.5)); // 85 frames in 1.5 s: +9%, still below 57 fps: one more level
+        CHECK(d.changed && c.level == 2);
+    }
+    // reaching the frame rate after the step: kept
+    {
+        Controller c;
+        c.undoNoGain = true;
+        c.reset(lowest_level(0.75f));
+        c.decide(win(56.5, 0.96, 60));
+        c.decide(win(59.9, 0.90, 60));
+        Decision d = c.decide(win(59.9, 0.90, 60));
+        CHECK(!d.changed && c.level == 1);
+    }
+    // off (upstream): a step without gain is kept
+    {
+        Controller c;
+        c.reset(lowest_level(0.5f));
+        c.decide(win(85, 0.95, 120));
+        c.decide(win(85, 0.95, 120));
+        Decision d = c.decide(win(85, 0.95, 120));
+        CHECK(d.changed && c.level == 2);
+    }
+}
+
 int main() {
+    no_gain_tests();
     // levels and the minimum
     CHECK(lowest_level(0) == 0);
     CHECK(lowest_level(1) == 0);

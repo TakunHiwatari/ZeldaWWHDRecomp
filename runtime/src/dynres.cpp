@@ -154,17 +154,30 @@ void gpu_interval(double startNs, double endNs) {
     g_busy.add(startNs, endNs);
 }
 
+// RedotOS: only up to 60 fps (WWHD_DYNRES_ABOVE_60=1 allows it above). On the AYN Thor at 90 and 120 fps
+// the render thread and the resolution-independent GPU work set the pace: the scale went down and back
+// up every few seconds without reaching the rate (1080p 120 fps in Outset's forest: 56 fps without, 60
+// bouncing between 1680x945 and 1440x810 with). At 60 one step (1680x945) took the forest 56 -> 59.8.
+bool paused_above_60() {
+#ifdef WWHD_REDOTOS
+    static const bool allow = getenv("WWHD_DYNRES_ABOVE_60") && atoi(getenv("WWHD_DYNRES_ABOVE_60")) != 0;
+    return !allow && target_fps() > 61;
+#else
+    return false;
+#endif
+}
+
 float latch(uint64_t frame, float base) {
     g_base.store(base, std::memory_order_relaxed);
     const float before = g_ctl.factor();
-    if (!on()) {
+    if (!on() || paused_above_60()) {
         if (g_started) {
             g_started = false;
             g_ctl.reset(0);
             g_share = -1;
             std::lock_guard<std::mutex> lock(g_busy_mutex);
             g_busy = {};
-            if (before != 1.0f) log_change(before, 1.0f, base, nullptr, 0, " (dynamic resolution off)");
+            if (before != 1.0f) log_change(before, 1.0f, base, nullptr, 0, on() ? " (paused above 60 fps)" : " (dynamic resolution off)");
         }
         g_factor.store(1.0f, std::memory_order_relaxed);
         return 1.0f;
@@ -172,6 +185,16 @@ float latch(uint64_t frame, float base) {
     const clk::time_point now = clk::now();
     if (!g_started) {
         g_started = true;
+        // undo a step down that did not help (dynres_core.h; WWHD_DYNRES_NO_GAIN=0/1 wins, RedotOS default on)
+        static const bool undo = [] {
+            if (const char* e = getenv("WWHD_DYNRES_NO_GAIN")) return atoi(e) != 0;
+#ifdef WWHD_REDOTOS
+            return true;
+#else
+            return false;
+#endif
+        }();
+        g_ctl.undoNoGain = undo;
         g_ctl.reset(lowest_level(min_factor()));
         g_window = now;
         g_frames = 0;
@@ -211,7 +234,9 @@ float latch(uint64_t frame, float base) {
             g_no_timing_logged = true;
             LOG("[dynres] no GPU timing from this renderer/device yet: the resolution stays until there is");
         }
-        if (d.changed) log_change(before, g_ctl.factor(), base, &d, g_ctl.hold, w.budgetMs > 0 ? " (test budget)" : "", w.budgetMs);
+        if (d.changed) log_change(before, g_ctl.factor(), base, &d, g_ctl.factor() > before ? g_ctl.noGainHold : g_ctl.hold,
+                                  w.budgetMs > 0 ? " (test budget)" : g_ctl.factor() > before && g_ctl.sinceNoGain == 0 ? " (the step down did not help)" : "",
+                                  w.budgetMs);
     }
     const float after = g_ctl.factor();
     if (after != before) {
@@ -228,6 +253,7 @@ float factor() { return g_factor.load(std::memory_order_relaxed); }
 std::string status() {
     char b[200];
     if (!on()) return "Dynamic resolution: off";
+    if (paused_above_60()) return "Dynamic resolution: paused above 60 fps";
     const float f = factor(), base = g_base.load(std::memory_order_relaxed), share = g_share.load(std::memory_order_relaxed);
     char busy[48] = "";
     if (share >= 0) snprintf(busy, sizeof busy, ", GPU busy %.0f%%", share * 100);

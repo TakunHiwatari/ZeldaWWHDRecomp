@@ -18,6 +18,14 @@
 // starts at 2 s and doubles (up to 32 s) when a step up had to be undone within 4 s, so the scale
 // does not swing back and forth; 30 s without a step down resets it. The window after a change is
 // not judged (its frames were partly at the old scale).
+//
+// Undo a step that did not help (Controller::undoNoGain; on by default on RedotOS, dynres.cpp): when the
+// first judged window after a step down shows less than kGain more frames a second than the window that
+// caused it, the game was not held back by the pixels (the AYN Thor at 120 fps: its render thread, or
+// GPU work that doesn't shrink with the resolution, the draws and the shadow maps): the step is taken
+// back at once and the next step down waits for noGainHold (4 s, doubling up to 128 s for as long as
+// the steps keep not helping; a step that helps resets it). Without it
+// the scale went on down to 1200x675 at 1080p 120 fps in Outset, at the same 83-90 fps.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -55,6 +63,11 @@ struct Controller {
     static constexpr double kDownShare = 0.90, kUpShare = 0.80, kMissed = 0.95;
     static constexpr double kHoldBase = 2.0, kHoldMax = 32.0, kUndoneWithin = 4.0, kHoldReset = 30.0;
     static constexpr double kLongWindow = 2.0;  // longer: paused, in the background or loading
+    static constexpr double kGain = 1.05;      // a step down must bring this many times the frames a second
+    static constexpr double kNoGainHoldBase = 4.0, kNoGainHoldMax = 128.0;
+    bool undoNoGain = false;
+    double fpsBeforeDown = 0, sinceNoGain = 1e9, noGainHold = kNoGainHoldBase;
+    bool checkGain = false;
     int level = 0, lowest = 0;
     double hold = kHoldBase;
     double sinceDown = 1e9, sinceUp = 1e9;
@@ -62,7 +75,9 @@ struct Controller {
     bool settle = false;
 
     void reset(int lowestLevel) {
+        const bool undo = undoNoGain;
         *this = Controller{};
+        undoNoGain = undo;
         lowest = std::clamp(lowestLevel, 0, kLevelCount - 1);
     }
     void set_lowest(int lowestLevel) {
@@ -83,24 +98,41 @@ struct Controller {
         if (w.seconds <= 0) return d;
         sinceDown += w.seconds;
         sinceUp += w.seconds;
+        sinceNoGain += w.seconds;
         if (sinceDown > kHoldReset) hold = kHoldBase;
         d.fps = w.frames / w.seconds;
         const bool budget = w.budgetMs > 0;
         if (w.frames > 0 && w.busyMs > 0)
             d.share = budget ? (w.busyMs / w.frames) / w.budgetMs : w.busyMs / (w.seconds * 1000.0);
-        if (w.seconds > kLongWindow || w.frames < 3 || d.share < 0) { room = 0; return d; }
+        if (w.seconds > kLongWindow || w.frames < 3 || d.share < 0) { room = 0; checkGain = false; return d; }
         if (settle) { settle = false; room = 0; return d; }
         d.judged = true;
         const double target = w.targetFps > 0 ? w.targetFps : 30.0;
         const bool missed = budget || d.fps < target * kMissed;
         const int before = level;
-        if (missed && d.share > (budget ? 1.0 : kDownShare)) {
+        if (checkGain) {
+            checkGain = false;
+            if (!budget && missed && level > 0 && d.fps < fpsBeforeDown * kGain) {
+                level--;  // the step down did not help: back, and the next try waits longer each time
+                if (sinceNoGain < 1e8) noGainHold = std::min(kNoGainHoldMax, noGainHold * 2);
+                sinceNoGain = 0;
+                sinceUp = 0;
+                room = 0;
+                settle = true;
+                d.level = level;
+                d.changed = true;
+                return d;
+            }
+            noGainHold = kNoGainHoldBase;  // it helped
+        }
+        if (missed && d.share > (budget ? 1.0 : kDownShare) && (!undoNoGain || budget || sinceNoGain >= noGainHold)) {
             room = 0;
             if (level < lowest) {
                 // one level at a time: the renderers keep the images of the neighbouring levels only
                 level = std::min(lowest, level + 1);
                 if (sinceUp < kUndoneWithin) hold = std::min(kHoldMax, hold * 2);
                 sinceDown = 0;
+                if (undoNoGain && !budget) { checkGain = true; fpsBeforeDown = d.fps; }
             }
         } else if (level > 0) {
             const double r = double(kLevels[level - 1]) / kLevels[level];
