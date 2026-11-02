@@ -1,5 +1,6 @@
 #include "render_objects.h"
 #include "gfx/shadow_size.h"
+#include "gfx/light_size.h"
 #include "tooltip.h"
 #include "controls_options.h"
 #include "gfx/display_modes.h"
@@ -1070,6 +1071,9 @@ void tab_graphics() {
     if (check("Shadows follow the resolution", gfx::shadow_size::follows(), &v)) post_changed([v] { gfx::shadow_size::set_follows(v); });
     help("The shadow maps grow with the internal resolution (1536x1536 at 1.5x): a hair crisper edges, more GPU time. "
          "Off keeps the original's 1024x1024 at every resolution.");
+    if (check("Lighting buffers follow the resolution", gfx::light_size::follows(), &v)) post_changed([v] { gfx::light_size::set_follows(v); });
+    help("The game's 960x540 lighting buffers (ambient occlusion, the sun's shadow mask, their blur and the depth-of-field "
+         "blur) grow with the internal resolution. Off keeps the original's size: much less GPU time at 1.5x and above.");
     help("Soft shadows of the drifting sky clouds on the sea, islands and characters. Weaker at dusk, off at night. "
          "Off matches the original game.");
     const bool ao_ok = render::feature_available(render::kFeatureAO);

@@ -1,6 +1,7 @@
 // The common settings list (game_settings.h).
 #include "game_settings.h"
 #include "gfx/shadow_size.h"
+#include "gfx/light_size.h"
 
 #include <algorithm>
 #include <cmath>
@@ -508,6 +509,14 @@ void register_graphics() {
         it.help = "Shadow maps grow with the resolution: a hair crisper at 1.5x, and slower. Off keeps the original's.";
         it.get = [] { return gfx::shadow_size::follows() ? 1.0f : 0.0f; };
         it.set = [](float v) { saved([v] { gfx::shadow_size::set_follows(v >= 0.5f); }); };
+        add(std::move(it));
+    }
+    {
+        Item it;
+        it.id = "graphics.light-res", it.tab = "graphics", it.label = "Lighting buffers follow the resolution", it.kind = Kind::Toggle;
+        it.help = "Ambient occlusion, shadow mask and blur buffers grow with the resolution: slower. Off keeps the original's.";
+        it.get = [] { return gfx::light_size::follows() ? 1.0f : 0.0f; };
+        it.set = [](float v) { saved([v] { gfx::light_size::set_follows(v >= 0.5f); }); };
         add(std::move(it));
     }
     {

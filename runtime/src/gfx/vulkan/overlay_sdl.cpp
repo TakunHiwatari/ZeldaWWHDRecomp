@@ -1,5 +1,6 @@
 #include "../renderer.h"
 #include "gfx/shadow_size.h"
+#include "gfx/light_size.h"
 // Settings overlay on the SDL host (Vulkan-only builds: Windows, Linux, Android): hostui.h on top of
 // the SDL windows and the Vulkan renderer's settings. Options are kept in <config dir>/settings.ini
 // (key=value lines; WWHD_SETTINGS names another file; test runs with WWHD_NO_HOST_INPUT use none).
@@ -251,6 +252,7 @@ void graphics_changed() {
     put("horizonHaze", {"WWHD_HORIZON_HAZE", "WWHD_SKY_HAZE"}, std::to_string(render::horizon_haze()));
     put("cloudShadows", {"WWHD_CLOUD_SHADOWS"}, render::cloud_shadows() ? "1" : "0");
     put("shadowsFollowRes", {"WWHD_SHADOW_SCALE"}, gfx::shadow_size::follows() ? "1" : "0");
+    put("lightFollowsRes", {"WWHD_LIGHT_FOLLOWS_RES"}, gfx::light_size::follows() ? "1" : "0");
     put("fullLight", {"WWHD_FULL_LIGHT"}, render::full_light() ? "1" : "0");
     put("cloudStyle", {"WWHD_CLOUD_STYLE"}, std::to_string(render::cloud_style()));
     put("fxaa", {"WWHD_FXAA"}, gfxvk::fxaa_enabled() ? "1" : "0");
@@ -330,6 +332,7 @@ void load_saved_options() {
     if (saved("horizonHaze", {"WWHD_HORIZON_HAZE", "WWHD_SKY_HAZE"})) render::set_horizon_haze((float)num("horizonHaze"));
     if (saved("cloudShadows", {"WWHD_CLOUD_SHADOWS"})) render::set_cloud_shadows(num("cloudShadows") != 0);
     if (saved("shadowsFollowRes", {"WWHD_SHADOW_SCALE"})) gfx::shadow_size::set_follows(num("shadowsFollowRes") != 0);
+    if (saved("lightFollowsRes", {"WWHD_LIGHT_FOLLOWS_RES"})) gfx::light_size::set_follows(num("lightFollowsRes") != 0);
     if (saved("fullLight", {"WWHD_FULL_LIGHT"})) render::set_full_light(num("fullLight") != 0);
     if (saved("cloudStyle", {"WWHD_CLOUD_STYLE"})) render::set_cloud_style((int)num("cloudStyle"));
     if (saved("fxaa", {"WWHD_FXAA"})) gfxvk::set_fxaa(num("fxaa") != 0);

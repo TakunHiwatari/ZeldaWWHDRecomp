@@ -6,6 +6,7 @@
 #include "gfx/renderer.h"
 #include "gfx/drc_lite.h"
 #include "gfx/shadow_size.h"
+#include "gfx/light_size.h"
 #include "gfx/texture_levels.h"
 #include "gfx/artistic_mips.h"
 #include "texture_budget.h"
@@ -271,6 +272,8 @@ static float target_scale(const Surface* s) {
     }();
     (void)shadow_logged;
     if (shadow && s->isDepth && s->slices > 1) return shadow;
+    // the lighting buffers at the console's size (gfx/light_size.h)
+    if (gfx::light_size::console_sized(s->width, s->height, s->isDepth, s->slices)) return 1.0f;
     // the console's size whatever the resolution unless they follow it (gfx/shadow_size.h)
     if (!shadow && s->isDepth && s->slices > 1 && !gfx::shadow_size::follows()) return 1.0f;
     // dynamic resolution: single-layer targets (the screen's buffers and the GamePad's); the shadow
@@ -282,6 +285,7 @@ static float target_scale(const Surface* s) {
 static float target_dyn(const Surface* s) {
     if (g_dyn_frame == 1.0f || s->sizeClaim.size == gfx::TargetSize::Console || s->fmt.compressed || s->mips > 1 || s->slices > 1) return 1.0f;
     if (drc_lite::on.load(std::memory_order_relaxed) && drc_shaped(s->width, s->height, false, 1, 1)) return 1.0f;
+    if (gfx::light_size::console_sized(s->width, s->height, s->isDepth, s->slices)) return 1.0f;
     uint32_t width,height;
     if(mods::cemu::texture_extent(s->width,s->height,s->format,s->slices,s->tileMode,width,height))return 1.0f;
     return g_dyn_frame;
