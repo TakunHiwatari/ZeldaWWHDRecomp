@@ -5,6 +5,7 @@
 #include "gfx/render_mips.h"
 #include "gfx/renderer.h"
 #include "gfx/drc_lite.h"
+#include "platform/redotos.h"
 #include "gfx/shadow_size.h"
 #include "gfx/light_size.h"
 #include "gfx/texture_levels.h"
@@ -806,11 +807,18 @@ void create_surface_image(Surface* s, bool forRendering, VkExtent3D explicitExte
     VkImageUsageFlags usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if(!s->fmt.compressed&&(features&attachment))usage|=s->fmt.depth?VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT:VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    // experiment: WWHD_VK_IMAGE_FORMAT_LIST=1 names the one view format (VkImageFormatListCreateInfo) instead of
-    // leaving the image mutable to any format: every view of these images uses s->fmt.pixel, and Turnip turns
-    // off UBWC (the Adreno's framebuffer compression) for a mutable image without a format list
-    // (1: every image; 2: colour images only; 3: depth images only; 4: render targets (attachment usage) only)
-    static const int formatListMode = getenv("WWHD_VK_IMAGE_FORMAT_LIST") ? atoi(getenv("WWHD_VK_IMAGE_FORMAT_LIST")) : 0;
+    // UBWC (RedotOS default): every view of these images uses the image's own format (s->fmt.pixel:
+    // surfaces.cpp's four vkCreateImageView calls), so they need no VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT,
+    // and with it Turnip turns off UBWC, the Adreno's lossless framebuffer compression. Measured on the
+    // AYN Thor: Outset's forest 1080p 60 fps 56 -> 59.9 fps (GPU 95% -> 77% busy), Dragon Roost cavern
+    // 720p 120 fps 103.5 -> 112-117; fixed-seed captures match the mutable images' within the run-to-run
+    // variation. WWHD_VK_IMAGE_FORMAT_LIST: 0 mutable (upstream), 1 every image, 2 colour images only,
+    // 3 depth images only, 4 render targets only.
+    static const int formatListMode = getenv("WWHD_VK_IMAGE_FORMAT_LIST") ? atoi(getenv("WWHD_VK_IMAGE_FORMAT_LIST"))
+                                                                          : (redotos::kBuild ? 1 : 0);
+    static const bool logged = (LOG("[vulkan] surface images: %s (WWHD_VK_IMAGE_FORMAT_LIST=%d)",
+                                    formatListMode ? "own format only, compressible (UBWC)" : "mutable format", formatListMode), true);
+    (void)logged;
     const bool attachmentUsage = (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0;
     // (WWHD_VK_FORMAT_LIST_SKIP=f[,f...]: VkFormat numbers kept mutable, for bisecting)
     static const char* const formatListSkip = getenv("WWHD_VK_FORMAT_LIST_SKIP");
