@@ -5,6 +5,7 @@
 #include "gfx/render_mips.h"
 #include "gfx/renderer.h"
 #include "gfx/drc_lite.h"
+#include "gfx/shadow_size.h"
 #include "gfx/texture_levels.h"
 #include "gfx/artistic_mips.h"
 #include "texture_budget.h"
@@ -270,6 +271,8 @@ static float target_scale(const Surface* s) {
     }();
     (void)shadow_logged;
     if (shadow && s->isDepth && s->slices > 1) return shadow;
+    // the console's size whatever the resolution unless they follow it (gfx/shadow_size.h)
+    if (!shadow && s->isDepth && s->slices > 1 && !gfx::shadow_size::follows()) return 1.0f;
     // dynamic resolution: single-layer targets (the screen's buffers and the GamePad's); the shadow
     // cascades (arrays) keep the internal resolution
     if (s->slices > 1) return res_scale() * light;

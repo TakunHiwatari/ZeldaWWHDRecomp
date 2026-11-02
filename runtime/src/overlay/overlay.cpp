@@ -1,4 +1,5 @@
 #include "render_objects.h"
+#include "gfx/shadow_size.h"
 #include "tooltip.h"
 #include "controls_options.h"
 #include "gfx/display_modes.h"
@@ -1066,6 +1067,9 @@ void tab_graphics() {
          "tops, shaded undersides and banks along the horizon, from the same clouds the game places, so weather and "
          "time of day still drive them. Lite is lighter on the GPU (phones, handhelds); High adds self-shadowing.");
     if (check("Cloud shadows", render::cloud_shadows(), &v)) post_changed([v] { render::set_cloud_shadows(v); });
+    if (check("Shadows follow the resolution", gfx::shadow_size::follows(), &v)) post_changed([v] { gfx::shadow_size::set_follows(v); });
+    help("The shadow maps grow with the internal resolution (1536x1536 at 1.5x): a hair crisper edges, more GPU time. "
+         "Off keeps the original's 1024x1024 at every resolution.");
     help("Soft shadows of the drifting sky clouds on the sea, islands and characters. Weaker at dusk, off at night. "
          "Off matches the original game.");
     const bool ao_ok = render::feature_available(render::kFeatureAO);

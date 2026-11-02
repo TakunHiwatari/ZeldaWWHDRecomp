@@ -1,5 +1,6 @@
 // The common settings list (game_settings.h).
 #include "game_settings.h"
+#include "gfx/shadow_size.h"
 
 #include <algorithm>
 #include <cmath>
@@ -499,6 +500,14 @@ void register_graphics() {
         it.help = "Soft shadows of the drifting clouds on the sea, islands and characters.";
         it.get = [] { return render::cloud_shadows() ? 1.0f : 0.0f; };
         it.set = [](float v) { saved([v] { render::set_cloud_shadows(v >= 0.5f); }); };
+        add(std::move(it));
+    }
+    {
+        Item it;
+        it.id = "graphics.shadow-res", it.tab = "graphics", it.label = "Shadows follow the resolution", it.kind = Kind::Toggle;
+        it.help = "Shadow maps grow with the resolution: a hair crisper at 1.5x, and slower. Off keeps the original's.";
+        it.get = [] { return gfx::shadow_size::follows() ? 1.0f : 0.0f; };
+        it.set = [](float v) { saved([v] { gfx::shadow_size::set_follows(v >= 0.5f); }); };
         add(std::move(it));
     }
     {
