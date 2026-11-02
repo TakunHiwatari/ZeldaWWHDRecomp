@@ -1,4 +1,5 @@
 #include "interp.h"
+#include "platform/redotos.h"
 #include "aspect.h"
 #include "gx2/gx2_cmd.h"
 #include "dsweep.h"
@@ -1592,24 +1593,32 @@ constexpr auto kPacedBudget = std::chrono::nanoseconds(kPacedStep + std::chrono:
 // its planned frames (60 fps and true 60: 16.68 ms; paced 120/240 fps: over the frames this step
 // plans); 0 (frames go out as they come) at 30 fps.
 #if defined(__ANDROID__) || defined(WWHD_REDOTOS)
-// (RedotOS: the Thor's render thread is the limit, as on phones; frames that were ready 13-20 ms
-// apart stayed 2 or 3 refreshes of its 120 Hz panel)
 constexpr bool kEvenPacingDefault = true;
 #else
 constexpr bool kEvenPacingDefault = false;
 #endif
+// RedotOS (the AYN Thor, 120 Hz panels): on up to 60 fps, off at 90 and 120. At 60 fps (1.5x) it
+// keeps 99.5% of the frames at 2 refreshes (without: 41% at 3, judder). At 120 fps a scene that could
+// not draw all 4 frames of a step fell to 60 and stayed there: a held frame's wait counts in the
+// in-between pass's measured time (16.7 ms instead of 10), so the planner kept one in-between frame
+// (Dragon Roost 1x: 110 fps uneven -> 60 even; Forest Haven 85 -> 60; at 90 fps 89.5 -> 60).
 static const char* const g_env_even = getenv("WWHD_INTERP_EVEN_PACING");
-static const bool g_even_pacing = g_env_even ? atoi(g_env_even) != 0 : kEvenPacingDefault;
-bool even_pacing() { return g_even_pacing; }
+static const bool g_even_env_on = g_env_even && atoi(g_env_even) != 0;
+bool even_pacing() {
+    if (g_env_even) return g_even_env_on;
+    if (redotos::kBuild) return kEvenPacingDefault && output_fps() <= 60;
+    return kEvenPacingDefault;
+}
 int64_t frame_interval_ns() {
-    static bool logged = false;
-    if (!logged) {
-        logged = true;
-        LOG("[interp] even frame pacing %s (%s): %s", g_even_pacing ? "on" : "off",
-            g_env_even ? "WWHD_INTERP_EVEN_PACING" : "default on this platform",
-            g_even_pacing ? "a frame ready early waits for its slot before it is presented" : "frames are presented when ready");
+    static int logged = -1;
+    const bool even = even_pacing();
+    if (logged != int(even)) {
+        logged = int(even);
+        LOG("[interp] even frame pacing %s (%s): %s", even ? "on" : "off",
+            g_env_even ? "WWHD_INTERP_EVEN_PACING" : redotos::kBuild ? "RedotOS default: on up to 60 fps" : "default on this platform",
+            even ? "a frame ready early waits for its slot before it is presented" : "frames are presented when ready");
     }
-    if (!g_even_pacing) return 0;
+    if (!even) return 0;
     if (!enabled() || frames_per_step() < 2) return 0;
     if (fps40()) return frame_ns();  // every frame 1.5 vsyncs apart, whatever the step's frames
     return int64_t(kPacedStep.count()) / (std::max(1, g_step_n) + 1);
@@ -1759,7 +1768,7 @@ static int plan_step() {
                                     std::chrono::duration_cast<std::chrono::nanoseconds>(g_hold_avg).count());
         // even frame delivery: only counts that divide the display's refreshes per step evenly (not at
         // 90 fps, the one rate chosen knowing it can't be even on a 120 Hz screen: it keeps its 3 frames)
-        if (g_even_pacing && present_vsync() && display_hz() > 0 && output_fps() != 90)
+        if (even_pacing() && present_vsync() && display_hz() > 0 && output_fps() != 90)
             n = pacing::even_in_between(n, int(std::lround(display_hz() * std::chrono::duration<double>(kPacedStep).count())));
         g_paced_planned += n;
     }
