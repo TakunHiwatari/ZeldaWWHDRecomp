@@ -333,7 +333,7 @@ void load_saved_options() {
     if (saved("interpFps", {"WWHD_INTERP_FPS"})) interp::set_fps((int)num("interpFps"));
     if (saved("fps60", {"WWHD_INTERP", "WWHD_TRUE60", "WWHD_INTERP_FPS"})) interp::set_mode((int)num("fps60"));
     else if (redotos::kBuild && !env_set({"WWHD_INTERP", "WWHD_TRUE60", "WWHD_INTERP_FPS"})) {
-        // RedotOS: frame interpolation at the top panel's 120 Hz until a rate is chosen
+        // RedotOS: frame interpolation at redotos::kDefaultFps until a rate is chosen
         if (!saved("interpFps", {"WWHD_INTERP_FPS"})) interp::set_fps(redotos::kDefaultFps);
         interp::set_mode(1);
     }

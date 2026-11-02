@@ -22,7 +22,9 @@ inline constexpr bool kBuild = true;
 #else
 inline constexpr bool kBuild = false;
 #endif
-inline constexpr int kDefaultFps = 120;
+// the frame rate without a saved choice (Settings: 30, 60, 90 or 120). 60 for now (Bart, 2026-11-01): 720p at
+// 60 holds everywhere measured so far; 120 reaches 77-118 fps depending on the scene.
+inline constexpr int kDefaultFps = 60;
 // The Thor's built-in pad as SDL names it: InputPlumber's virtual DualSense Edge ("Sony Interactive
 // Entertainment DualSense Edge Wireless Controller" through evdev, "DualSense Edge Wireless
 // Controller" through HIDAPI)
