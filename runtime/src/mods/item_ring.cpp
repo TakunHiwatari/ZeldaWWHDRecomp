@@ -341,6 +341,7 @@ void item_ring_service(Cpu* c, bool full, bool half60) {
 }
 
 void item_ring_reset() {
+    item_loadouts_reset();
     std::lock_guard<std::mutex> lk(g_mu);
     g_ring.reset();
     g_pending = Action{};

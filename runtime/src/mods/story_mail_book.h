@@ -55,6 +55,9 @@ inline constexpr uint8_t kRecordStageResume = 23, kRecordStageResumePoint = 24;
 // mod stages' own save records (mod_stages.h): a save group's slot (key mod_stages::save_key(mod, "group:" + group),
 // value 1..250) and the non-zero bytes of its 0x24-byte stage record (key slot << 8 | byte, value the byte)
 inline constexpr uint8_t kRecordStageGroup = 25, kRecordStageMemory = 26;
+// item sets (item_loadouts.h, RedotOS): the X/Y/R set away from the buttons (key: button slot, item
+// then, or the active set), its mod items (key item_key, value the X/Y/R bits) and the notebook (key 1)
+inline constexpr uint8_t kRecordItemSet = 27, kRecordItemSetModItem = 28, kRecordItemSetNotebook = 29;
 
 inline constexpr uint16_t kItemNotebook = 1;  // the story notebook
 

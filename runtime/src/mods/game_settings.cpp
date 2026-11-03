@@ -313,6 +313,15 @@ void register_controls() {
     }
     {
         Item it;
+        it.id = "controls.item-sets", it.tab = "controls", it.label = "L switches item sets", it.kind = Kind::Toggle;
+        it.help = "In play, L swaps X, Y and R between two sets of items. Switch to set 2, then put items on the buttons as usual.";
+        it.get = [] { return mods::item_loadouts_on() ? 1.0f : 0.0f; };
+        it.set = [](float v) { mods::set_item_loadouts_on(v >= 0.5f); };
+        it.enabled = [] { return !input_map::current().l_turns_page; };
+        add(std::move(it));
+    }
+    {
+        Item it;
         it.id = "controls.talk-touch", it.tab = "controls", it.kind = Kind::Toggle;
 #ifdef __ANDROID__
         it.label = "Talks and shops by touch";

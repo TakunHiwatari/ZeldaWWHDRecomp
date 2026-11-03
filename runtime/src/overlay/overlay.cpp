@@ -2382,6 +2382,17 @@ void item_ring_rows() {
     help("What the game does while you pick: runs on, runs at a third of its speed (default), or stands still "
          "(the game's own pause, as when a strong hit lands).");
     ImGui::EndDisabled();
+    {
+        bool v = mods::item_loadouts_on();
+        ImGui::BeginDisabled(input_map::current().l_turns_page);
+        flow::next(flow::check("L switches item sets"));
+        if (check("L switches item sets", v, &v)) hostui::post([v] { mods::set_item_loadouts_on(v); });
+        ImGui::EndDisabled();
+        help("In play, L swaps X, Y and R between two sets of items (a small 1 / 2 by the item icons says which). "
+             "Switch to set 2, then put items on the buttons as usual: on the GamePad's item screen or with the item "
+             "ring. Not while an item is in use. Off while L turns the GamePad page, or while Jump anywhere or the "
+             "moon jump is on the same button.");
+    }
     row("Item button names", mods::item_button_names(), {"X Y R", "A1 A2 A3", "Automatic"}, mods::set_item_button_names);
     help("The item buttons' names in the item ring, on the game's HUD and the GamePad's item slots. Automatic "
          "(default): A1, A2, A3 while you play by touch, else X, Y, R as in the game.");

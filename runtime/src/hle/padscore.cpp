@@ -84,6 +84,7 @@ HLE(padscore, KPADReadEx) {
     static input::PadState last_p;
     const bool repeat = interp::repeat_input();
     input::PadState p = repeat ? last_p : crashrec::read(1);  // see interp.cpp; crash recovery records/replays it
+    if (!repeat && input::pro_controller() && chan == 0) mods::item_loadouts_pad(p);  // L switches the item sets
     if (!repeat) mods::pad_play_rules(p);  // L and d-pad down by whether Link plays (input_map::play_buttons)
     uint32_t live_virt = p.virt;  // as VPADRead: the virtual inputs as read now, also on half steps
     bool live = !repeat;

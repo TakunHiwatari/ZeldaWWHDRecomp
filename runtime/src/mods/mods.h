@@ -136,7 +136,13 @@ void item_ring_pad(input::PadState& p, bool repeat);
 // frame boundary (interp.cpp, every pass): the equip, the pace, the ring drawn. `full`: a full logic step
 // follows; `half60`: true 60's half pass (Link's 60 Hz half step) follows
 void item_ring_service(Cpu* c, bool full, bool half60);
-void item_ring_reset();          // a state load
+void item_ring_reset();          // a state load (also the item sets' pending switch)
+// ---- item sets (item_loadouts.cpp; rules in item_loadouts.h): L switches X / Y / R between two sets ----
+void item_loadouts_pad(const input::PadState& p);  // the pad read, before pad_play_rules (no repeats)
+void item_loadouts_service(Cpu* c);               // the frame boundary: the switch, its sound, the 1 / 2 mark
+void item_loadouts_reset();
+bool item_loadouts_on();                          // Controls > L switches item sets (RedotOS default on)
+void set_item_loadouts_on(bool on);
 bool item_ring_open();
 void item_ring_finger(int button, bool down, float dx, float dy);  // Android: the finger on X / Y / R
 int item_ring_mode();            // item_ring::Mode: 0 off, 1 touch only (default), 2 touch and controllers
