@@ -8,22 +8,14 @@
 #include <cstring>
 #include <map>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace o=story_enemy_ownership;
 namespace {
 constexpr uint32_t Arena=0x60010000,Profile=0x60000000,Parent=0x20000000,Child=0x20008000,Play=0x20010000,Link=0x20020000,Retail=0x20030000;
 std::map<uint32_t,void(*)(Cpu*)> hooks;unsigned queued=0,executed=0,deleted=0;uint32_t nextPID=50;
 void map(uint32_t a,uint32_t n){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(a),n,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(a),n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 void original(Cpu*c,uint32_t f){if(f==0x025D5834){++queued;c->r[3]=nextPID;}else if(f==0x020C25A4){Cpu nested{};nested.r[3]=Child;hooks.at(0x020C1D0C)(&nested);assert(executed==0);c->r[3]=4;}else if(f==0x020C1D0C){++executed;c->r[3]=1;}else if(f==0x025D4B4C){++deleted;c->r[3]=1;}else if(f==0x023ED0F0)c->r[3]=7;else c->r[3]=0;}
 uint32_t invoke(Cpu*c,uint32_t f,std::initializer_list<uint32_t>){assert(f==0x025200D4);c->r[4]=999;c->pc=999;return Play;}

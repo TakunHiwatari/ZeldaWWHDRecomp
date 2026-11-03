@@ -8,12 +8,10 @@
 #include <exception>
 #include <optional>
 #include <utility>
-#ifndef _WIN32
 #include <unistd.h>
 #include <sys/wait.h>
 #include <optional>
 #include <utility>
-#endif
 using namespace story_native_stage_owner;
 namespace {
 Receipt candidate() {
@@ -192,7 +190,6 @@ int main() {
     std::thread foreign_finish([&]{assert(!same_thread.finish_restore(std::move(*affine),[&]{++restore_reads;return std::optional<Receipt>(c);}));});
     foreign_finish.join();assert(!restore_reads);
     assert(same_thread.finish_restore(std::move(*affine),[&]{++restore_reads;return std::optional<Receipt>(c);})&&restore_reads==1);
-#ifndef _WIN32
     // Fail fast before unique_lock could unlock another thread's recursive
     // mutex. Separate child keeps this deliberate contract violation isolated.
     const pid_t child=fork();assert(child>=0);
@@ -212,6 +209,5 @@ int main() {
     }
     assert(waitpid(scan_child,&status,0)==scan_child&&WIFEXITED(status)&&WEXITSTATUS(status)==83);
 
-#endif
 
 }

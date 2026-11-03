@@ -150,20 +150,12 @@ struct ResourceMapping {
   }
   auto&global=chunks[0x101F0000];global.resize(ss::kMemoryChunk);resource_fixture::w32(global,0x4F7C,relocated(resource_fixture::Mgr));
   for(const auto&[at,b]:chunks){
-#ifdef _WIN32
-   auto*p=VirtualAlloc(PPC_MEM_BASE+at,ss::kMemoryChunk,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
-#else
    auto*p=mmap(PPC_MEM_BASE+at,ss::kMemoryChunk,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON|MAP_FIXED,-1,0);
-#endif
    assert(p==PPC_MEM_BASE+at);std::memcpy(p,b.data(),b.size());
   }
  }
  ~ResourceMapping(){for(const auto&[at,b]:chunks){(void)b;
-#ifdef _WIN32
-  assert(VirtualFree(PPC_MEM_BASE+at,0,MEM_RELEASE));
-#else
   assert(!munmap(PPC_MEM_BASE+at,ss::kMemoryChunk));
-#endif
  }}
 };
 struct SavedMemory {

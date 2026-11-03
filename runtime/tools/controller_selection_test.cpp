@@ -5,11 +5,7 @@
 #include <cassert>
 #include <cstring>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 extern "C" void site_026D44A8(Cpu*);
 extern "C" void hook_026D50C4(Cpu*);
 extern "C" void hook_026F8B54(Cpu*);
@@ -21,11 +17,7 @@ bool enabled=true, pro=false, available=true, title=true;
 unsigned events=0, focuses=0, draws=0, background_draws=0;
 uint32_t event_id=0;
 void map(uint32_t a) {
-#ifdef _WIN32
-    auto p=VirtualAlloc(mem::ptr(a),65536,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
-#else
     auto p=mmap(mem::ptr(a),65536,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
-#endif
     assert(p==mem::ptr(a));
 }
 }

@@ -1510,7 +1510,7 @@ static const char* const g_env_paced = getenv("WWHD_INTERP_PACED");
 // allows: unpaced, the Outset save-state benchmark ran 16 logic steps a second (half speed, and the
 // audio, which follows the game's speed, crackled)
 static std::atomic<bool> g_paced{[] {
-#if defined(__ANDROID__) || (defined(_WIN32) && (defined(_M_ARM64) || defined(__aarch64__)))
+#if defined(__ANDROID__)
     return !g_env_paced || atoi(g_env_paced) != 0;
 #else
     return g_env_paced && atoi(g_env_paced) != 0;

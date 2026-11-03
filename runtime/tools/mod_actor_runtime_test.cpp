@@ -21,22 +21,14 @@
 #include "mods/story_enemy_ownership.h"
 #include "mods/story_mail.h"
 #include "runtime.h"
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 unsigned clip_recalculations=0;std::vector<uint32_t> clip_far_values;
 unsigned heading_exec_logs=0,heading_path_logs=0,heading_draw_logs=0;
 void log_msg(const char*fmt,...){if(std::getenv("WWHD_RUNTIME_TEST_TRACE")){va_list args;va_start(args,fmt);std::vfprintf(stderr,fmt,args);std::fputc('\n',stderr);va_end(args);}if(std::strstr(fmt,"[mod_actor_heading] phase=execute"))++heading_exec_logs;else if(std::strstr(fmt,"[mod_actor_heading] phase=path"))++heading_path_logs;else if(std::strstr(fmt,"[mod_actor_heading] phase=draw"))++heading_draw_logs;}
 namespace {constexpr uint32_t Arena=0x20000000,A=Arena+0x1000,Model=Arena+0x3000,Scratch=0x60004000,Native=Arena+0x5000,Play=Arena+0x10000;
 std::map<uint32_t,PpcFunc> registered,hooks;uint32_t next=0xF0000000;constexpr uint32_t Control=Arena+0x1D000,Task=Arena+0x1D800,ArchiveNode=Arena+0x1E000,ReferenceNode=Arena+0x1E100,ArchiveHash=0x6D6F6431;bool mounted=true;unsigned forgotten=0;unsigned original_calls=0,deleted=0,draws=0,registered_collision=0;bool combat_mode=false,carry_mode=false,world_mode=false,floating_mode=false;float wave_phase=0,wind_strength=.5f;uint32_t world_cursor=Arena+0x20000,world_body=0;unsigned world_sets=0,world_registers=0,world_releases=0,world_moves=0,world_wave_queries=0;unsigned carry_claims=0,carry_delete_requests=0,carry_keep_clears=0;bool carry_reward_allowed=true;bool skinned=false;unsigned attack_registrations=0,heart_queues=0,attack_destroys=0,attack_stts_inits=0,knockback_queries=0,attack_status_ctors=0,attack_cylinder_ctors=0,attack_status_destroys=0;unsigned morf_creates=0,morf_advances=0,clip_loads=0;constexpr uint32_t Morf=Arena+0x18000,Animation=Arena+0x6800,Root=Arena+0x6400;bool complete=false,fail_phase=false;bool clobber_search=false;bool target_hit=false;unsigned hit_clears=0,animation_sets=0,ground_queries=0;constexpr uint32_t Attack=Arena+0xF800,AttackStatus=Arena+0xF900;uint32_t radius=0,height=0;unsigned heap_getters=0,resource_allocations=0,resource_models=0;uint32_t backing_allocated=0,base_allocated=0;bool allow_talk=false;unsigned message_starts=0,talk_completions=0;uint32_t message_status=0xE;
 void map(uint32_t at,uint32_t size){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(at),size,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(at),size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 void original(Cpu*c,uint32_t fn){assert(fn==0x025E10E0||fn==0x02604550||fn==0x02604EB4||fn==0x02612E64||fn==0x025DD414||fn==0x024EB2D4||fn==0x0240A41C||fn==0x023DCF8C||fn==0x023ED0F0);++original_calls;
 if(fn==0x0240A41C||fn==0x023ED0F0){c->r[3]=17;return;}if(fn==0x023DCF8C){const uint32_t link=c->r[3],a=ld32(link+0x65A4);if(a==A){st32(a+0x2E0,ld32(a+0x2E0)&~0x2000u);}st32(link+0x65A0,0xFFFFFFFF);st32(link+0x65A4,0);c->r[3]=18;return;}
@@ -109,11 +101,7 @@ void look_projection_tests(){
 }
 int main(int argc,char**argv){look_projection_tests();const bool visual_mode=argc==2&&std::strcmp(argv[1],"--world-visual")==0;if(visual_mode)map(0x10480000,0x10000);carry_mode=argc==2&&std::strcmp(argv[1],"--carry")==0;combat_mode=argc==2&&std::strcmp(argv[1],"--combat")==0;skinned=combat_mode||(argc==2&&std::strcmp(argv[1],"--skinned")==0);map(Arena,0x20000);map(0x60000000,0x20000);map(0x104B0000,0x10000);map(0x101F0000,0x10000);map(0x10180000,0x10000);st32(0x1018CA3C,Arena+0x9000);st32(Arena+0x9000+0xC,Arena+0xA000);st32(Arena+0x7000+0xC,Arena+0xA000);st32(Arena+0x7000+0x24,Arena+0x9000);st32(Arena+0xA000+0x74,0xF2000000);st32(Arena+0xA000+0x6C,0xF2000004);st32(0x101F3EE0+0xB6*4,Native);st32(Native+4,0x0007FFFD);st16(Native+0x20,700);const uint32_t raft_native=Native+0x100;st32(0x101F3EE0+0x44*4,raft_native);st32(raft_native+4,0x0003FFFD);st16(raft_native+0x20,432);st32(Native+0xC,0x123456);st32(Native+0x1C,0xabcdef);st32(0x101F4F28,Control);st32(0x101F4F54,Task);st32(ReferenceNode+0x18,1);mod_actor::configure(original,call,Scratch);
 if(argc==2&&(std::strcmp(argv[1],"--world-proof")==0||std::strcmp(argv[1],"--world-proof-mixed")==0)){
-#ifdef _WIN32
-    _putenv_s("WWHD_WORLD_OBJECT_PROOF","1");
-#else
     setenv("WWHD_WORLD_OBJECT_PROOF","1",1);
-#endif
     const uint32_t raft=Native+0x100;st32(0x101F3EE0+0x44*4,raft);st16(raft+4,3);st16(raft+6,0xFFFD);st16(raft+0x20,432);
     story_notebook::ManifestActor spec;spec.kind="mod";spec.id="raft";assert(mod_actor::declare("world-objects-w0",spec,"proof",1,{}));
     if(std::strcmp(argv[1],"--world-proof-mixed")==0){spec.id="ordinary";assert(mod_actor::declare("other-mod",spec,"ordinary",1,{}));assert(!mod_actor::install([](uint32_t){return std::string();},[](uint32_t a,PpcFunc f){hooks[a]=f;}));assert(hooks.empty());return 0;}

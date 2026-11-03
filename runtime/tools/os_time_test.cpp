@@ -67,16 +67,11 @@ int main() {
     const int64_t unix_322 = 1793087040;  // 2026-10-27 07:44 UTC
     const std::time_t tt = std::time_t(unix_322);
     std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &tt);
-#else
     localtime_r(&tt, &local);
-#endif
     const Calendar lc = to_calendar(from_unix(unix_322));
     assert(lc.year == local.tm_year + 1900 && lc.mon == local.tm_mon && lc.mday == local.tm_mday &&
            lc.hour == local.tm_hour && lc.min == local.tm_min && lc.sec == local.tm_sec && lc.wday == local.tm_wday &&
            lc.yday == local.tm_yday);
-#ifndef _WIN32
     // in UTC exactly 07:44
     setenv("TZ", "UTC", 1);
     tzset();
@@ -85,7 +80,6 @@ int main() {
     tzset();
     check_calendar(from_unix(unix_322), 2026, 9, 27, 8, 44, 0, 2, 299);  // after the switch back on 10-25
     check_calendar(from_unix(1782545040), 2026, 5, 27, 9, 24, 0, 6, 177);  // 2026-06-27 07:24 UTC, summer
-#endif
     // host_now is a real date (after 2020)
     assert(to_calendar(host_now()).year >= 2020);
 

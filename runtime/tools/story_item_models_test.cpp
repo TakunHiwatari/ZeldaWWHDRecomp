@@ -7,22 +7,14 @@
 #include <string>
 #include <utility>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace I=story_item_models;
 namespace {constexpr uint32_t A=0x20000000,S=0x60010000,M=0x20010000,H=0x20020000,CL=0x20030000,B=0x20040000,MT=0x20050000;bool loading=false,cached=false,hidden=false;uint32_t freeBytes=0x400000;unsigned tableCalls=0;unsigned loads=0,models=0,draws=0,destroys=0,deletes=0;
 // the item get (hold_up): the demo item the game creates, its search, the event order, the end check
 uint32_t demoItem=0,presented=0,orders=0,actorDeletes=0;bool eventOver=false;std::vector<uint32_t> presentArgs;std::vector<std::pair<uint16_t,bool>> armed;bool armOk=true;std::map<uint32_t,void(*)(Cpu*)> hooks;
 void map(uint32_t p,uint32_t n){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(p),n,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(p),n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 void original(Cpu*c,uint32_t){c->r[3]=77;c->pc=1234;}
 uint32_t call(Cpu*c,uint32_t f,std::initializer_list<uint32_t>args){std::vector<uint32_t>a(args);c->r[4]=888;c->f[1].ps0=99;switch(f){case 0x02520460:++loads;st32(a[0]+4,loading?1:2);return loading?1:4;case 0x026066C4:assert(a[2]==1);return 0x20060000;case 0x02001000:return freeBytes;case 0x02612504:return cached?1:0;case 0x02604470:case 0x026044E0:assert(a[1]==2);++tableCalls;return 0;case 0x02608308:assert(a[1]==1&&a[2]==1);++tableCalls;return 0;case 0x027EC230:return 0x20070000;case 0x025E2FBC:return 0x20070000;case 0x025E33A8:assert(a[0]==0x40000);return H;case 0x027EC220:return 0;case 0x025E38E0:++models;assert(a[1]==0x80000);return M;case 0x025E3868:++destroys;return 0;case 0x025204C8:assert(ld32(a[0]+4)==2);++deletes;st32(a[0]+4,0);return 0;case 0x02444E58:assert(a.size()==1&&a[0]==A);return hidden?1:0;case 0x02555D0C:return 0x20080000;case 0x025626A4:std::memset(mem::ptr(a[3]),0xEE,0x1C8);return 0;case 0x02562F5C:return 0;case 0x025E2DE0:++draws;return 0;

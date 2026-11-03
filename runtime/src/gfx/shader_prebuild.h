@@ -16,14 +16,8 @@
 #include <sys/stat.h>
 #include <memory>
 #include <fcntl.h>
-#if defined(__linux__) || defined(__ANDROID__)
 #include <sys/syscall.h>
-#endif
-#ifdef _WIN32
-#include <io.h>
-#else
 #include <sys/file.h>
-#endif
 
 namespace shaderprebuild {
 namespace fs = std::filesystem;
@@ -34,47 +28,23 @@ inline bool pendingBound = false;
 inline fs::path runtime_path() { return fs::u8path(runtimeLibrary.empty() ? host::executable_path() : runtimeLibrary); }
 inline fs::path root() { return fs::u8path(host::config_dir()) / "shader-prebuild"; }
 class PublicationLock {
-#ifdef _WIN32
-    HANDLE file = INVALID_HANDLE_VALUE;
-    OVERLAPPED offset{};
-#else
     int file = -1;
-#endif
 public:
     PublicationLock() {
         fs::create_directories(root());
-#ifdef _WIN32
-        auto path = (root() / "activation.lock").wstring();
-        file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-            nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE) throw std::runtime_error("cannot open shader activation lock");
-#else
         file = open((root() / "activation.lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
         if (file < 0) throw std::runtime_error("cannot open shader activation lock");
-#endif
         for (int attempt = 0; attempt < 500; ++attempt) {
-#ifdef _WIN32
-            if (LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &offset)) return;
-#else
             if (!flock(file, LOCK_EX | LOCK_NB)) return;
-#endif
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-#ifdef _WIN32
-        CloseHandle(file); file = INVALID_HANDLE_VALUE;
-#else
         close(file); file = -1;
-#endif
         throw std::runtime_error("shader activation lock busy");
     }
     PublicationLock(const PublicationLock&) = delete;
     PublicationLock& operator=(const PublicationLock&) = delete;
     ~PublicationLock() {
-#ifdef _WIN32
-        if (file != INVALID_HANDLE_VALUE) { UnlockFileEx(file, 0, 1, 0, &offset); CloseHandle(file); }
-#else
         if (file >= 0) { flock(file, LOCK_UN); close(file); }
-#endif
     }
 };
 // setup's shader_prebuild.py replaces these manifests while the game may read them (issue #282)
@@ -95,13 +65,7 @@ inline bool request_rebuild() {
 }
 inline void set_default(const char* name, const fs::path& value) {
     if (std::getenv(name)) return;
-#ifdef _WIN32
-    auto native = value;
-    native.make_preferred();
-    _wputenv_s(host::process_wide(name).c_str(), native.c_str());
-#else
     setenv(name, value.string().c_str(), 0);
-#endif
 }
 inline fs::path generation(const mods::json::Value& active) {
     const auto name = active.get("generation").string();
@@ -117,25 +81,10 @@ inline fs::path generation(const mods::json::Value& active) {
 // are produced only by explicit setup/rebuild. Missing legacy metadata fails closed.
 inline mods::json::Value metadata(const fs::path& path) {
     mods::json::Value value;
-#ifdef _WIN32
-    WIN32_FILE_ATTRIBUTE_DATA info{};
-    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info))
-        throw std::runtime_error("cache input unavailable");
-    const uint64_t ticks = (uint64_t(info.ftLastWriteTime.dwHighDateTime) << 32) | info.ftLastWriteTime.dwLowDateTime;
-    const uint64_t unixTicks = ticks - 116444736000000000ull;
-    value["size"] = double((uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow);
-    value["mtime"] = double(unixTicks / 10000000);
-    value["mtime_ns"] = double((unixTicks % 10000000) * 100);
-#else
     struct stat info{};
     if (stat(path.c_str(), &info)) throw std::runtime_error("cache input unavailable");
     value["size"] = double(info.st_size); value["mtime"] = double(info.st_mtime);
-#ifdef __APPLE__
-    value["mtime_ns"] = double(info.st_mtimespec.tv_nsec);
-#else
     value["mtime_ns"] = double(info.st_mtim.tv_nsec);
-#endif
-#endif
     return value;
 }
 // Which renderers a generation was warmed for. macOS setup warms Metal and Vulkan (MoltenVK) for
@@ -183,12 +132,7 @@ inline bool skipped(const fs::path& game, const std::string& renderer) {
 }
 // Keep selected headstart files alive while another setup switches generations.
 class GenerationLease {
-#ifdef _WIN32
-    HANDLE file = INVALID_HANDLE_VALUE;
-    OVERLAPPED offset{};
-#else
     int file = -1;
-#endif
     bool locked = false;
 public:
     GenerationLease() = default;
@@ -196,29 +140,16 @@ public:
     GenerationLease& operator=(const GenerationLease&) = delete;
     bool acquire(const fs::path& dir) {
         release();
-#ifdef _WIN32
-        file = CreateFileW((dir / "in-use.lock").c_str(), GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        locked = file != INVALID_HANDLE_VALUE && LockFileEx(file, LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &offset);
-#else
         file = open((dir / "in-use.lock").c_str(), O_CREAT | O_RDWR, 0600);
         locked = file >= 0 && flock(file, LOCK_SH | LOCK_NB) == 0;
-#endif
         if (!locked) release();
         return locked;
     }
     void release() noexcept {
-#ifdef _WIN32
-        if (file != INVALID_HANDLE_VALUE) {
-            if (locked) UnlockFileEx(file, 0, 1, 0, &offset);
-            CloseHandle(file); file = INVALID_HANDLE_VALUE;
-        }
-#else
         if (file >= 0) {
             if (locked) flock(file, LOCK_UN);
             close(file); file = -1;
         }
-#endif
         locked = false;
     }
     ~GenerationLease() { release(); }
@@ -232,18 +163,12 @@ inline bool publish_legacy_file(const fs::path& temporary, const fs::path& targe
                                 void (*beforeFailureCleanup)(const fs::path&) = nullptr) {
     if (mode == LegacyPublishMode::Fail) return false;
     if (mode == LegacyPublishMode::Normal) {
-#ifdef _WIN32
-        if (MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)) return true;
-#else
         std::error_code error;
         fs::create_hard_link(temporary, target, error);
         if (!error) return true;
-#ifdef __APPLE__
-        if (renamex_np(temporary.c_str(), target.c_str(), RENAME_EXCL) == 0) return true;
-#elif defined(SYS_renameat2)
+#if defined(SYS_renameat2)
         if (syscall(SYS_renameat2, AT_FDCWD, temporary.c_str(), AT_FDCWD,
                     target.c_str(), 1 /* RENAME_NOREPLACE */) == 0) return true;
-#endif
 #endif
     }
     // Last resort for filesystems lacking links and no-replace rename. Own the
@@ -253,14 +178,8 @@ inline bool publish_legacy_file(const fs::path& temporary, const fs::path& targe
     FILE* output = gfxvk::open_utf8_file(targetPath, "wbx");
     if (!output) return false;
     std::unique_ptr<FILE, decltype(&std::fclose)> outputOwner(output, &std::fclose);
-#ifdef _WIN32
-    BY_HANDLE_FILE_INFORMATION owned{};
-    const bool identified=GetFileInformationByHandle(
-        reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(output))),&owned)!=0;
-#else
     struct stat owned{};
     const bool identified=fstat(fileno(output),&owned)==0;
-#endif
     const auto sourceBytes = temporary.u8string();
     FILE* input = gfxvk::open_utf8_file(std::string(sourceBytes.begin(),sourceBytes.end()), "rb");
     std::unique_ptr<FILE, decltype(&std::fclose)> inputOwner(input, &std::fclose);
@@ -278,22 +197,9 @@ inline bool publish_legacy_file(const fs::path& temporary, const fs::path& targe
         // Another renderer can atomically replace this pathname while copying.
         // Never remove a replacement which is not the file we created.
         bool same=false;
-#ifdef _WIN32
-        HANDLE current=CreateFileW(target.c_str(),FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,
-            FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
-        if(current!=INVALID_HANDLE_VALUE) {
-            BY_HANDLE_FILE_INFORMATION info{};
-            same=identified && GetFileInformationByHandle(current,&info) &&
-                info.dwVolumeSerialNumber==owned.dwVolumeSerialNumber &&
-                info.nFileIndexHigh==owned.nFileIndexHigh && info.nFileIndexLow==owned.nFileIndexLow;
-            CloseHandle(current);
-        }
-#else
         struct stat current{};
         same=identified && lstat(target.c_str(),&current)==0 &&
             current.st_dev==owned.st_dev && current.st_ino==owned.st_ino;
-#endif
         if (same) { std::error_code error; fs::remove(target,error); }
     }
     return ok;
@@ -407,10 +313,6 @@ inline void migrate_default_caches(const fs::path& configDirectory, const fs::pa
 }
 inline void bind_live_caches() {
     fs::path metal;
-#ifdef __APPLE__
-    const char* home = std::getenv("HOME");
-    metal = fs::u8path(home ? home : ".") / "Library/Caches/wwhd/shaders.bin";
-#endif
     migrate_default_caches(fs::u8path(host::config_dir()), metal);
 
     set_default("WWHD_SHADER_CACHE", root() / "live/shaders.bin");
@@ -468,26 +370,10 @@ inline void cleanup_generations(const fs::path& selected) {
         if (dir == selected || entry.is_symlink() || !entry.is_directory() ||
             dir.filename().string().rfind("generation-", 0) != 0 ||
             !fs::is_regular_file(dir / "manifest.json")) continue;
-#ifdef _WIN32
-        HANDLE file = CreateFileW((dir / "in-use.lock").c_str(), GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE) continue;
-        OVERLAPPED offset{};
-        const bool available = LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &offset);
-        if (available) UnlockFileEx(file, 0, 1, 0, &offset);
-        // FILE_SHARE_DELETE allows marking a file for deletion, but Windows
-        // cannot remove its parent directory until the last handle closes.
-        CloseHandle(file);
-        if (available) {
-            fs::remove_all(dir, ec);
-            if (ec) std::fprintf(stderr, "[shader prebuild] Cannot remove generation [%s]: %s\n", dir.string().c_str(), ec.message().c_str());
-        }
-#else
         const int file = open((dir / "in-use.lock").c_str(), O_CREAT | O_RDWR, 0600);
         if (file < 0) continue;
         if (flock(file, LOCK_EX | LOCK_NB) == 0) fs::remove_all(dir, ec);
         close(file);
-#endif
     }
     } catch (const fs::filesystem_error&) { /* Cleanup never invalidates a successful switch. */ }
 }

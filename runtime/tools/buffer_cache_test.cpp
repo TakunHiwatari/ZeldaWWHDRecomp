@@ -14,12 +14,8 @@
 #include <thread>
 #include <vector>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
 #include <unistd.h>
-#endif
 
 using namespace gfxvk::bufcache;
 
@@ -28,13 +24,7 @@ constexpr uint64_t kSize = 64ull << 20;
 static uint32_t g_page;
 
 static uint32_t host_page() {
-#ifdef _WIN32
-    SYSTEM_INFO si;
-    GetSystemInfo(&si);
-    return si.dwPageSize;
-#else
     return (uint32_t)sysconf(_SC_PAGESIZE);
-#endif
 }
 
 // CPU blocks standing in for the GPU buffers; retired regions are freed by complete() (the fence)
@@ -103,12 +93,8 @@ static void allocator_tests() {
 }
 
 int main() {
-#ifdef _WIN32
-    g_mem = (uint8_t*)VirtualAlloc(nullptr, kSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     g_mem = (uint8_t*)mmap(nullptr, kSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (g_mem == (uint8_t*)MAP_FAILED) g_mem = nullptr;
-#endif
     assert(g_mem);
     assert(wwatch::init(g_mem, kSize) && wwatch::active());
     wwatch::enable_hints();

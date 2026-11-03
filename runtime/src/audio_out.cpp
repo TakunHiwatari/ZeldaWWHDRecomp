@@ -9,12 +9,7 @@
 #include <algorithm>
 #include "mods/guest_audio.h"
 
-#if defined(__APPLE__) && !defined(WWHD_SDL_HOST)
-#include <AudioToolbox/AudioToolbox.h>
-#include <CoreAudio/CoreAudio.h>
-#else
 #include <SDL3/SDL.h>
-#endif
 
 #include <atomic>
 #include <cmath>
@@ -36,11 +31,7 @@ int16_t g_ring[kCapacity * 6];
 std::atomic<uint32_t> g_read{0}, g_write{0};
 std::once_flag g_start;
 std::atomic<bool> g_flush{false}; // consumer skips everything queued
-#if defined(__APPLE__) && !defined(WWHD_SDL_HOST)
-AudioComponentInstance g_unit = nullptr;
-#else
 SDL_AudioStream *g_unit = nullptr;
-#endif
 
 std::atomic<uint64_t> g_underrun{0}, g_dropped{0};
 
@@ -117,24 +108,6 @@ void pull(int16_t *out, uint32_t frames) {
     }
     g_read.store(r + n, std::memory_order_release);
 }
-#if defined(__APPLE__) && !defined(WWHD_SDL_HOST)
-OSStatus output_changed(AudioObjectID, UInt32, const AudioObjectPropertyAddress *, void *) {
-    // Six-channel game state cannot be switched to stereo mid-frame. Keep it silent until
-    // restart renegotiates the new device, instead of letting the OS fold it into two speakers.
-    if (g_channels == 6)
-        g_device_changed = true;
-    audio::flush();
-    return noErr;
-}
-OSStatus render(void *, AudioUnitRenderActionFlags *, const AudioTimeStamp *, UInt32, UInt32 frames,
-                AudioBufferList *io) {
-    if (g_device_changed)
-        memset(io->mBuffers[0].mData, 0, frames * g_channels * 2);
-    else
-        pull((int16_t *)io->mBuffers[0].mData, frames);
-    return noErr;
-}
-#else
 void SDLCALL render(void *, SDL_AudioStream *stream, int additional, int) {
     // SDL may migrate the default logical device. Do not auto-downmix a surround game.
     if (g_channels == 6) {
@@ -157,7 +130,6 @@ void SDLCALL render(void *, SDL_AudioStream *stream, int additional, int) {
         additional -= (int)frames * bytes;
     }
 }
-#endif
 
 } // namespace
 
@@ -220,119 +192,6 @@ void init() {
             return;
         }
 
-#if defined(__APPLE__) && !defined(WWHD_SDL_HOST)
-        AudioComponentDescription desc{};
-        desc.componentType = kAudioUnitType_Output;
-        desc.componentSubType = kAudioUnitSubType_DefaultOutput;
-        desc.componentManufacturer = kAudioUnitManufacturer_Apple;
-        AudioComponent comp = AudioComponentFindNext(nullptr, &desc);
-        if (!comp || AudioComponentInstanceNew(comp, &g_unit) != noErr) {
-            LOG("[audio] no output device");
-            g_unit = nullptr;
-            if (g_channels == 6)
-                fallback();
-            open_dump();
-            return;
-        }
-        if (g_channels == 6) {
-            AudioDeviceID device = 0;
-            UInt32 size = sizeof(device);
-            AudioObjectPropertyAddress addr{kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal,
-                                            kAudioObjectPropertyElementMain};
-            bool capable =
-                AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, nullptr, &size, &device) == noErr;
-            addr = {kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyScopeOutput,
-                    kAudioObjectPropertyElementMain};
-            size = 0;
-            capable = capable && AudioObjectGetPropertyDataSize(device, &addr, 0, nullptr, &size) == noErr;
-            std::vector<uint8_t> storage(size);
-            capable = capable && size >= sizeof(AudioBufferList) &&
-                      AudioObjectGetPropertyData(device, &addr, 0, nullptr, &size, storage.data()) == noErr;
-            UInt32 count = 0;
-            if (capable) {
-                auto *buffers = reinterpret_cast<AudioBufferList *>(storage.data());
-                for (UInt32 i = 0; i < buffers->mNumberBuffers; ++i)
-                    count += buffers->mBuffers[i].mNumberChannels;
-            }
-            if (count < 6)
-                fallback();
-        }
-        AudioStreamBasicDescription fmt{};
-        fmt.mSampleRate = kRate;
-        fmt.mFormatID = kAudioFormatLinearPCM;
-        fmt.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
-        fmt.mChannelsPerFrame = g_channels;
-        fmt.mBitsPerChannel = 16;
-        fmt.mFramesPerPacket = 1;
-        fmt.mBytesPerFrame = g_channels * 2;
-        fmt.mBytesPerPacket = g_channels * 2;
-        OSStatus format_status =
-            AudioUnitSetProperty(g_unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &fmt, sizeof fmt);
-        if (g_channels == 6) {
-            // Explicit descriptions avoid CoreAudio's default six-channel (AAC/MPEG) order.
-            alignas(AudioChannelLayout) uint8_t
-                storage[offsetof(AudioChannelLayout, mChannelDescriptions) + 6 * sizeof(AudioChannelDescription)]{};
-            auto *layout = reinterpret_cast<AudioChannelLayout *>(storage);
-            layout->mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelDescriptions;
-            layout->mNumberChannelDescriptions = 6;
-            const AudioChannelLabel labels[] = {kAudioChannelLabel_Left,         kAudioChannelLabel_Right,
-                                                kAudioChannelLabel_Center,       kAudioChannelLabel_LFEScreen,
-                                                kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround};
-            for (int i = 0; i < 6; ++i)
-                layout->mChannelDescriptions[i].mChannelLabel = labels[i];
-            OSStatus layout_status = AudioUnitSetProperty(g_unit, kAudioUnitProperty_AudioChannelLayout,
-                                                          kAudioUnitScope_Input, 0, layout, sizeof storage);
-            if (format_status != noErr || layout_status != noErr) {
-                fallback();
-                fmt.mChannelsPerFrame = 2;
-                fmt.mBytesPerFrame = fmt.mBytesPerPacket = 4;
-                format_status = AudioUnitSetProperty(g_unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0,
-                                                     &fmt, sizeof fmt);
-                AudioChannelLayout stereo_layout{};
-                stereo_layout.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo;
-                AudioUnitSetProperty(g_unit, kAudioUnitProperty_AudioChannelLayout, kAudioUnitScope_Input, 0,
-                                     &stereo_layout, sizeof stereo_layout);
-            }
-        }
-        if (format_status != noErr) {
-            LOG("[audio] unsupported stream format");
-            AudioComponentInstanceDispose(g_unit);
-            g_unit = nullptr;
-            open_dump();
-            return;
-        }
-        AURenderCallbackStruct cb{render, nullptr};
-        AudioUnitSetProperty(g_unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, sizeof cb);
-        // debug: WWHD_AUDIO_VOLUME=0..1 scales the device volume (e.g. silent tests of the real output path)
-        // Master gain is applied to the common producer mix, including guest PCM.
-        auto start = [] { return AudioUnitInitialize(g_unit) == noErr && AudioOutputUnitStart(g_unit) == noErr; };
-        bool started = start();
-        if (!started && g_channels == 6) {
-            AudioOutputUnitStop(g_unit);
-            AudioUnitUninitialize(g_unit);
-            fallback();
-            fmt.mChannelsPerFrame = 2;
-            fmt.mBytesPerFrame = fmt.mBytesPerPacket = 4;
-            OSStatus status = AudioUnitSetProperty(g_unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0,
-                                                   &fmt, sizeof fmt);
-            AudioChannelLayout layout{};
-            layout.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo;
-            AudioUnitSetProperty(g_unit, kAudioUnitProperty_AudioChannelLayout, kAudioUnitScope_Input, 0, &layout,
-                                 sizeof layout);
-            started = status == noErr && start();
-        }
-        open_dump();
-        if (!started) {
-            LOG("[audio] failed to start output unit");
-            AudioComponentInstanceDispose(g_unit);
-            g_unit = nullptr;
-            return;
-        }
-        AudioObjectPropertyAddress changed{kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal,
-                                           kAudioObjectPropertyElementMain};
-        AudioObjectAddPropertyListener(kAudioObjectSystemObject, &changed, output_changed, nullptr);
-        LOG("[audio] CoreAudio output started (48 kHz, %d channels)", g_channels.load());
-#else
         if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
             LOG("[audio] SDL audio initialization: %s", SDL_GetError());
             if (g_channels == 6)
@@ -385,7 +244,6 @@ void init() {
             return;
         }
         LOG("[audio] SDL output started (48 kHz, %d channels)", g_channels.load());
-#endif
     });
 }
 

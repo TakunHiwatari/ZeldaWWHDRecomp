@@ -85,19 +85,11 @@ int main(int argc,char** argv) {
     const bool publication32=argc>1 && !std::strcmp(argv[1],"publication32");
     const bool noBoost=argc>1 && !std::strcmp(argv[1],"no_boost");
     auto option=[](const char* key,const char* value) {
-#ifdef _WIN32
-        assert(_putenv_s(key,value)==0);
-#else
         assert(setenv(key,value,1)==0);
-#endif
     };
     option("WWHD_R5_NO_RECORD_BOOST",noBoost?"1":"0");
     option("WWHD_R5_SLOW_RENDER","0");
-#ifdef _WIN32
-    _putenv_s("WWHD_VK_RECORD_WORKER",off?"0":"1");
-#else
     setenv("WWHD_VK_RECORD_WORKER",off?"0":"1",1);
-#endif
     using namespace gfxvk;
     setup();const auto cmd=handle<VkCommandBuffer>(1);const auto producer=std::this_thread::get_id();
     if(off) {

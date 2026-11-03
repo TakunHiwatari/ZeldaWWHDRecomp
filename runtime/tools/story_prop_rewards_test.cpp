@@ -9,11 +9,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 static std::vector<std::string> diagnostic_logs;
 void log_msg(const char* format, ...) {
     char buffer[2048]; va_list args; va_start(args, format);
@@ -29,17 +25,9 @@ using namespace story_items;
 using namespace story_items::prop_rewards;
 #ifdef STORY_PROP_REWARDS_RUNTIME_TEST
 static void runtime_contract() {
-#ifdef _WIN32
-    _putenv_s("WWHD_NATIVE_ACTOR_TRACE", "1");
-#else
     setenv("WWHD_NATIVE_ACTOR_TRACE", "1", 1);
-#endif
     auto map = [](uint32_t at, uint32_t bytes) {
-#ifdef _WIN32
-        return VirtualAlloc(mem::ptr(at), bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
         return mmap(mem::ptr(at), bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-#endif
     };
     assert(map(0x101F0000,0x10000) && map(0x20000000,0x10000));
     st32(0x101F84DC,0x20000000); story_store::set_memory(0x2000E000);

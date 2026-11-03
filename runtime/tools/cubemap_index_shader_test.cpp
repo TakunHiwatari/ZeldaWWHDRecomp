@@ -10,9 +10,6 @@
 #include "Cafe/HW/Latte/ISA/RegDefines.h"
 #include "Cafe/HW/Latte/LegacyShaderDecompiler/LatteDecompiler.h"
 #include "Cafe/HW/Latte/Renderer/Vulkan/VulkanRenderer.h"
-#ifdef WWHD_TEST_MSL
-#include "Cafe/HW/Latte/Renderer/Metal/MetalRenderer.h"
-#endif
 #include "gfx/vulkan/shader_compiler.h"
 #include "util/helpers/StringBuf.h"
 
@@ -89,14 +86,6 @@ int main() {
     assert(cube.find(",cubeMapArrayIndex0)", set) != std::string::npos);
     compiles(cube, "cube map");
 
-#ifdef WWHD_TEST_MSL
-    // the Metal translation declares it the same way
-    g_renderer = std::make_unique<MetalRenderer>();
-    const std::string msl = translate(Latte::E_DIM::DIM_2D);
-    assert(msl.find("float cubeMapArrayIndex0 = 0.0;") != std::string::npos);
-    assert(msl.find("cubeMapArrayIndex0 = R1f.x;") != std::string::npos);
-    g_renderer = std::make_unique<VulkanRenderer>();
-#endif
     gfxvk::vk::finish_shader_compiler();
     std::puts("cubemap_index_shader: ok");
     return 0;

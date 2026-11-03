@@ -18,11 +18,7 @@
 #include <map>
 #include <string>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 using namespace story_treasure_chest;
 
@@ -36,11 +32,7 @@ constexpr uint32_t kGlobals = 0x101F0000, kArena = 0x20000000, kSave = kArena;
 constexpr uint32_t kCreate = 0x025D7E88, kExec = 0x0254DA38;
 
 void* map(uint32_t at, uint32_t size) {
-#ifdef _WIN32
-    return VirtualAlloc(mem::ptr(at), size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     return mmap(mem::ptr(at), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-#endif
 }
 
 // the game: what was called, with which item number

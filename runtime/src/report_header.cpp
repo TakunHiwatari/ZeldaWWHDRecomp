@@ -8,17 +8,7 @@
 #include "interp_pacing.h"
 #include "platform/android_display_rate.h"
 
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#elif defined(__APPLE__)
-#include <sys/sysctl.h>
-#elif defined(__ANDROID__)
+#if defined(__ANDROID__)
 #include <sys/system_properties.h>
 #else
 #include <sys/utsname.h>
@@ -92,49 +82,9 @@ std::string os_release_pretty_name(const std::string& text) {
     return "";
 }
 
-#if defined(_WIN32)
-static std::string reg_string(const wchar_t* name) {
-    wchar_t buf[128];
-    DWORD size = sizeof buf;
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", name, RRF_RT_REG_SZ,
-                     nullptr, buf, &size) != ERROR_SUCCESS)
-        return "";
-    char out[128];
-    const int n = WideCharToMultiByte(CP_UTF8, 0, buf, -1, out, sizeof out, nullptr, nullptr);
-    return n > 0 ? std::string(out) : std::string();
-}
-static uint32_t reg_dword(const wchar_t* name) {
-    DWORD v = 0, size = sizeof v;
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", name, RRF_RT_REG_DWORD,
-                     nullptr, &v, &size) != ERROR_SUCCESS)
-        return 0;
-    return v;
-}
-#endif
 
 std::string os_description() {
-#if defined(_WIN32)
-    // RtlGetVersion: the real version (GetVersionEx answers what the manifest declares)
-    OSVERSIONINFOW vi{};
-    vi.dwOSVersionInfoSize = sizeof vi;
-    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
-    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-    auto rtl = ntdll ? reinterpret_cast<RtlGetVersionFn>(reinterpret_cast<void*>(GetProcAddress(ntdll, "RtlGetVersion")))
-                     : nullptr;
-    if (!rtl || rtl(&vi) != 0) return "Windows";
-    std::string display = reg_string(L"DisplayVersion");  // "23H2" (Windows 10 20H2 and later)
-    if (display.empty()) display = reg_string(L"ReleaseId");  // "1909" (older Windows 10)
-    return windows_name(vi.dwMajorVersion, vi.dwMinorVersion, vi.dwBuildNumber, display, reg_dword(L"UBR"));
-#elif defined(__APPLE__)
-    char ver[64] = "", build[64] = "";
-    size_t n = sizeof ver;
-    if (sysctlbyname("kern.osproductversion", ver, &n, nullptr, 0) != 0) ver[0] = 0;
-    n = sizeof build;
-    if (sysctlbyname("kern.osversion", build, &n, nullptr, 0) != 0) build[0] = 0;
-    std::string s = std::string("macOS ") + (ver[0] ? ver : "(unknown version)");
-    if (build[0]) s += std::string(" (") + build + ")";
-    return s;
-#elif defined(__ANDROID__)
+#if defined(__ANDROID__)
     char release[PROP_VALUE_MAX] = "", sdk[PROP_VALUE_MAX] = "", maker[PROP_VALUE_MAX] = "", model[PROP_VALUE_MAX] = "";
     __system_property_get("ro.build.version.release", release);
     __system_property_get("ro.build.version.sdk", sdk);

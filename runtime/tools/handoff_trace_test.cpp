@@ -6,23 +6,11 @@
 #include <fstream>
 #include <string>
 #include <cstdio>
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#else
 #include <unistd.h>
-#endif
 using namespace gfxvk::handoff_trace;
 int main(int argc, char**) {
     if (argc > 1) {
-#ifdef _WIN32
-        assert(_putenv_s("WWHD_VK_HANDOFF_TRACE", "") == 0);
-#else
         assert(unsetenv("WWHD_VK_HANDOFF_TRACE") == 0);
-#endif
         assert(!enabled());
         emit(Lane::Producer, Kind::PublishEnter);
         set_producer_frame(77);
@@ -52,17 +40,9 @@ int main(int argc, char**) {
     n = 0;
     concurrent.visit([&](const Event& e) { assert(e.serial == ++n); });
     assert(n == 4096 && concurrent.dropped == 0);
-#ifdef _WIN32
-    char folder[MAX_PATH], path[MAX_PATH];
-    const DWORD length = GetTempPathA(MAX_PATH, folder);
-    assert(length > 0 && length < MAX_PATH);
-    assert(GetTempFileNameA(folder, "wwh", 0, path) != 0);
-    assert(_putenv_s("WWHD_VK_HANDOFF_TRACE", path) == 0);
-#else
     char path[] = "/tmp/wwhd-handoff-test-XXXXXX";
     const int fd = mkstemp(path); assert(fd >= 0); close(fd);
     assert(setenv("WWHD_VK_HANDOFF_TRACE", path, 1) == 0);
-#endif
     assert(enabled()); set_producer_frame(42);
     emit(Lane::Producer, Kind::Published, 9, producer_frame(), 1, 123);
     std::thread replay([] {

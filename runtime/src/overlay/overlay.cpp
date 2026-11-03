@@ -327,19 +327,11 @@ void setup_fonts() {
     ImGuiIO& io = ImGui::GetIO();
     if (const ext::FontLoader& load = ext::font_loader(); load && load(io)) return;  // the platform's (extensions.h)
     static const char* const candidates[] = {
-#if defined(__APPLE__)
-        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
-#elif defined(_WIN32)
-        "C:/Windows/Fonts/segoeui.ttf",
-        "C:/Windows/Fonts/arial.ttf",
-#else
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/TTF/DejaVuSans.ttf",
         "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-#endif
     };
     for (const char* path : candidates) {
         if (FILE* f = fopen(path, "rb")) {
@@ -732,9 +724,6 @@ void tab_saves_crash_recovery() {
 
 std::string performance_device() {
     std::string device = render::device();
-#ifdef __APPLE__
-    if (!render::vulkan()) device += ", driver: " + reporthdr::os_description();
-#endif
 #ifdef __ANDROID__
     const auto driver = gfxvk::drivers::active_name();
     if (!driver.empty()) device += " (" + driver + ")";
@@ -834,22 +823,6 @@ void tab_graphics() {
     note("%s", gfxvk::drivers::message().c_str());
     help("Driver changes take effect on restart. An unfinished first 120-frame probe selects the system driver on the next start.");
 #endif
-    if (render::can_choose()) {
-        heading("Renderer (takes effect after a restart)");
-        for (render::Api a : {render::Api::Metal, render::Api::Vulkan}) {
-            std::string label = a == render::Api::Vulkan ? "Vulkan (MoltenVK)" : "Metal";
-            if (a == render::active()) label += "  - in use";
-            if (radio(label.c_str(), render::preferred() == a, render::compiled(a)))
-                post_changed([a] { render::set_preferred(a); });
-            ImGui::SameLine();
-        }
-        ImGui::NewLine();
-        if (!render::fallback_reason().empty()) note("This start: %s", render::fallback_reason().c_str());
-        if (render::restart_pending()) {
-            note("The game uses %s after a restart. Progress since your last save is lost.", render::api_name(render::preferred()));
-            if (ImGui::Button("Restart now")) hostui::post([] { render::restart(); });
-        }
-    }
     heading("Frame rate");
     int m = interp::mode(), f = interp::fps();
     if (radio("30 fps (original)", m == 0)) post_changed([] { interp::set_mode(0); });
@@ -1016,11 +989,7 @@ void tab_graphics() {
         if(restart)note("The game is running through XWayland, which has no HDR. Choose HDR and restart the game to use Wayland.");
         else {
             if(hdr::fellBackToSdr.load())note("HDR is unavailable on this display. Using SDR output.");
-#ifdef _WIN32
-            if(!hdr::displayEnabled.load())note("Enable HDR in Windows for the display containing this window.");
-#else
             if(!hdr::displayEnabled.load())note("Enable HDR in your compositor for the display containing this window.");
-#endif
             else if(!hdr::formatSupported.load())note("This Vulkan surface supports neither scRGB nor HDR10 PQ output.");
         }
         auto slider=[](const char* label,const char* key,std::atomic<float>& setting,float lo,float hi,const char* fmt) {
@@ -1133,9 +1102,7 @@ void tab_graphics() {
             ImGui::PopID();
         }
         note("GPU changes apply after a restart. Currently using %s.", gfxvk::active_device.c_str());
-#ifndef _WIN32
         if (ImGui::Button("Restart now##gpu")) hostui::post([] { render::restart(); });
-#endif
         if (env) note("WWHD_VK_DEVICE=%s takes precedence for this start.", getenv("WWHD_VK_DEVICE"));
         if (!gfxvk::device_fallback.empty()) note("%s", gfxvk::device_fallback.c_str());
     }
@@ -2865,13 +2832,8 @@ void tab_about() {
              "key, A types it, B deletes, X adds a space, Y is Shift, L / R switch between letters, accents and symbols, "
              "Start confirms.");
     } else {
-#ifdef __APPLE__
-        note("Settings overlay: Esc or F1 (Fn+F1 on most Mac keyboards), Cmd+, or Settings... in the app menu, or hold Select / "
-             "press Home on a controller. With a captured mouse, the first Esc frees the mouse. Esc, F1 or B closes. "
-#else
         note("Settings overlay: Esc or F1, or hold Select / press Home on a controller. With a captured mouse, the first "
              "Esc frees the mouse. Esc, F1 or B closes. "
-#endif
              "L / R switch tabs on a controller. The game keeps running and sees no input while this menu is open.");
         note("When the game asks for text (your name), a text window appears over the game: type on the keyboard "
              "(Enter = OK, Esc = Cancel), click the on-screen keys, or use a controller: D-pad / left stick choose a key, "

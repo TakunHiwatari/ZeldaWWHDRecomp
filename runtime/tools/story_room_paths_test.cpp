@@ -13,11 +13,7 @@
 #include "mods/story_world_manifest.h"
 #include "guest_addr.h"
 #include "runtime.h"
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 void log_msg(const char*, ...) {}
 
@@ -27,11 +23,7 @@ namespace paths = story_room_paths;
 using mods::json::Value;
 constexpr uint32_t kRecords = 0x60100000;
 void map_guest(uint32_t at, uint32_t size) {
-#ifdef _WIN32
-    assert(VirtualAlloc(mem::ptr(at), size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
-#else
     assert(mmap(mem::ptr(at), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != MAP_FAILED);
-#endif
 }
 float f(uint32_t a) { return u32_as_f32(ld32(a)); }
 Value manifest(const std::string& text) {

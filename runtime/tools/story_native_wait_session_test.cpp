@@ -9,37 +9,23 @@
 #include <vector>
 #include <cstdint>
 #include <span>
-#ifdef _WIN32
-#define NOMINMAX
-#include <windows.h>
-#else
 #include <sys/mman.h>
 #include <algorithm>
 #include <vector>
 #include <cstdint>
 #include <span>
-#endif
 
 namespace S=story_native_wait_session;
 static constexpr uint32_t arena_at=0x60010000;
 static uint8_t* map_arena(){
-#ifdef _WIN32
- auto* base=static_cast<uint8_t*>(VirtualAlloc(PPC_MEM_BASE+arena_at,
-  story_native_event_arena::kBytes,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
  auto* base=static_cast<uint8_t*>(mmap(PPC_MEM_BASE+arena_at,
   story_native_event_arena::kBytes,PROT_READ|PROT_WRITE,
   MAP_PRIVATE|MAP_ANON|MAP_FIXED,-1,0));
-#endif
  assert(base==PPC_MEM_BASE+arena_at);
  return base;
 }
 static void unmap_arena(uint8_t* base){
-#ifdef _WIN32
- assert(VirtualFree(base,0,MEM_RELEASE));
-#else
  assert(munmap(base,story_native_event_arena::kBytes)==0);
-#endif
 }
 #ifndef STORY_NATIVE_WAIT_SESSION_FIXTURE_ONLY
 int main(){

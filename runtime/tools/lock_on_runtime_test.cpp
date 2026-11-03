@@ -9,11 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 extern "C" void site_024EB4A8(Cpu*);
 extern "C" void site_024ECC70(Cpu*);
 extern "C" void site_024EB868(Cpu*);
@@ -29,11 +25,7 @@ uint32_t fake_count = 0;
 
 constexpr uint32_t actor = 0x11000000, attention = 0x11001000, rule = 0x11002000;
 void map(uint32_t address) {
-#ifdef _WIN32
-    auto p = VirtualAlloc(mem::ptr(address), 65536, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     auto p = mmap(mem::ptr(address), 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-#endif
     assert(p == mem::ptr(address));
 }
 Cpu arguments() {

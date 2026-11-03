@@ -34,11 +34,7 @@
 #include "mods/story_resident_routes.h"
 #include "mods/story_world_placement.h"
 #include "runtime.h"
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 namespace story_chart {
 // a dialogue's chart give: the chart's record, owned once (as story_chart.cpp gives it)
 std::map<std::string,int32_t> given_charts;
@@ -72,16 +68,7 @@ bool game_object_falsify=false,game_object_fail=false;std::vector<std::array<uin
 std::map<uint32_t,uint32_t> live;
 
 void map_guest(uint32_t at,uint32_t size) {
-#ifdef _WIN32
-    // Like MAP_FIXED below: mapping a range again gives fresh zeroed pages. Windows refuses a second
-    // reservation, so an already reserved range is decommitted and committed again.
-    if(!VirtualAlloc(mem::ptr(at),size,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE)){
-        assert(VirtualFree(mem::ptr(at),size,MEM_DECOMMIT));
-        assert(VirtualAlloc(mem::ptr(at),size,MEM_COMMIT,PAGE_READWRITE));
-    }
-#else
     assert(mmap(mem::ptr(at),size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 uint32_t enemy_address(unsigned kind){return kActor+0x20000+kind*0x4000;}
 uint32_t chuchu_params=0xFF000000u;  // the ChuChu variant the fixture creates

@@ -7,11 +7,7 @@
 #include <cassert>
 #include <cstdint>
 #include <initializer_list>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace {
 constexpr uint32_t Page=0x20000000,Heap=Page+0x100,Vtable=Page+0x400,FreeFn=0x02000100,SizeFn=0x02000200,Unmapped=0x30000000;
@@ -19,11 +15,7 @@ unsigned calls=0;uint32_t last_heap=0;
 uint32_t call(Cpu*,uint32_t fn,std::initializer_list<uint32_t> args){++calls;assert(args.size()==1);last_heap=*args.begin();return fn==FreeFn?4096u:fn==SizeFn?65536u:0xBADu;}
 }
 int main(){
-#ifdef _WIN32
-    assert(VirtualAlloc(mem::ptr(Page),0x1000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
     assert(mmap(mem::ptr(Page),0x1000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
     Cpu c{};
     // no heap at all: a null getter answer is never read (the crash was a read of guest address 0)
     assert(guest_heap::free_size(&c,0,call)==0&&guest_heap::size(&c,0,call)==0&&calls==0);

@@ -1,27 +1,19 @@
-// Renderer selection and dispatch. One executable can contain both renderers (macOS default build:
-// WWHD_RENDERER=BOTH): Metal (gfx/metal_*.mm, namespace gfx) and Vulkan (gfx/vulkan/*, namespace
-// gfxvk). Each fills a Backend table; the GX2 layer and the host (windows, menus, save states) call
-// the functions below, which forward to the renderer chosen once at start-up.
-//
-// Choice, highest priority first:
-//   --renderer=metal|vulkan (or --renderer metal|vulkan)   command line
-//   WWHD_RENDERER_RUNTIME=metal|vulkan                      environment (tests)
-//   Graphics > Renderer                                     saved setting (display.plist, "renderer")
-//   Metal                                                   default
-// If Vulkan cannot start (no Vulkan loader / MoltenVK / suitable device), the game starts with Metal
-// and says why (log, window title, a sheet on the TV window).
-// A platform port can add its own renderer as Api::Platform (renderer_ext.h).
+// Renderer dispatch. The renderer is Vulkan (gfx/vulkan/*, namespace gfxvk); it fills a Backend table,
+// and the GX2 layer and the host (windows, menus, save states) call the functions below, which forward
+// to it. A platform port can add its own renderer as Api::Platform (renderer_ext.h), chosen with
+//   --renderer=KEY (or --renderer KEY)   command line
+//   WWHD_RENDERER_RUNTIME=KEY             environment (tests)
+// or by default when it registers itself so (make_default).
 #pragma once
 #include <cstdint>
 #include <string>
 
 namespace render {
 
-enum class Api : int { Metal = 0, Vulkan = 1, Platform = 2 };
-const char* api_name(Api a);      // "Metal", "Vulkan", the platform backend's name
-const char* api_key(Api a);       // "metal", "vulkan", its key (setting / command line value)
+enum class Api : int { Vulkan = 1, Platform = 2 };
+const char* api_name(Api a);      // "Vulkan", the platform backend's name
+const char* api_key(Api a);       // "vulkan", its key (command line value)
 bool compiled(Api a);             // built into this executable
-bool can_choose();                // more than one renderer built in (the Graphics menu offers the choice)
 
 struct Backend {
     Api api;
@@ -72,11 +64,11 @@ struct Backend {
     // the GPU for reports (performance report header): name, and for Vulkan the driver and Vulkan
     // version; "" before the renderer started
     std::string (*device)();
-    // optional, null for Metal and Vulkan (a platform backend, renderer_ext.h):
+    // optional, null for Vulkan (a platform backend, renderer_ext.h):
     // GX2DrawDone for a save state: a full wait for the idle GPU. Null: wait_idle does that.
     void (*gpu_idle)();
     // the bits of a register that can change this renderer's shader key (true: `mask` is set; mask 0:
-    // none); false: every change of a shader-relevant register counts. Null: as Metal / Vulkan.
+    // none); false: every change of a shader-relevant register counts. Null: as Vulkan.
     bool (*shader_key_mask)(uint32_t reg, uint32_t& mask);
     // optional (null: frames are presented when they are swapped), render thread: even frame
     // delivery (interp_pacing.h EvenSchedule). The next swap's intended frame interval (ns; 0: none)
@@ -93,9 +85,6 @@ enum Feature : int { kFeatureAO, kFeatureAOHires, kFeatureAniso, kFeatureFXAA, k
                      kFeatureShaderHeadStart };
 
 extern const Backend* g_backend;
-#ifdef WWHD_HAS_METAL
-const Backend& metal_backend();   // gfx/metal_backend.mm
-#endif
 #ifdef WWHD_HAS_VULKAN
 const Backend& vulkan_backend();  // gfx/vulkan/backend_table.cpp
 #endif
@@ -105,18 +94,14 @@ const Backend& vulkan_backend();  // gfx/vulkan/backend_table.cpp
 void choose(int argc, char** argv);
 // argv without --renderer options (restart with the saved choice)
 void set_restart_args(int argc, char** argv);
-// start the chosen renderer; falls back to Metal when Vulkan cannot start
+// start the chosen renderer (it cannot start: a message box, then the game ends)
 void init();
 void run_main_loop();
 
 Api active();
 inline bool vulkan() { return g_backend && g_backend->api == Api::Vulkan; }
 inline bool platform() { return g_backend && g_backend->api == Api::Platform; }
-Api requested();                  // what was asked for at start-up (differs from active() after a fallback)
-std::string fallback_reason();    // why the requested renderer did not start ("" if it did)
-Api preferred();                  // saved setting: the renderer the next start uses
-void set_preferred(Api a);        // save the setting (Graphics > Renderer)
-bool restart_pending();           // the setting was changed this session to another renderer than the active one
+Api requested();                  // what was chosen at start-up
 // relaunch the game with the saved choice (Graphics > Renderer > Restart now); returns on failure
 bool restart();
 // restart() can relaunch on this platform (not on Windows, which has no exec, nor on Android,

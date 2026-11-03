@@ -70,11 +70,7 @@ int64_t from_local_tm(const std::tm& t, int64_t nanoseconds) {
 int64_t from_unix(int64_t unix_seconds, int64_t nanoseconds) {
     const std::time_t t = std::time_t(unix_seconds);
     std::tm local{};
-#ifdef _WIN32
-    if (localtime_s(&local, &t) != 0) return 0;
-#else
     if (!localtime_r(&t, &local)) return 0;
-#endif
     return from_local_tm(local, nanoseconds);
 }
 

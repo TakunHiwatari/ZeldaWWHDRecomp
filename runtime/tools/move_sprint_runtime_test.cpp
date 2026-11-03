@@ -8,11 +8,7 @@
 #include <utility>
 #include <cmath>
 #include <string>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 namespace {
 constexpr uint32_t kLink = 0x11000000, quat = 0x11009000, table = 0x100366A0;
@@ -24,11 +20,7 @@ unsigned trail_calls = 0;
 unsigned swirl_calls = 0;
 unsigned swim_trail_calls = 0;
 void map(uint32_t address) {
-#ifdef _WIN32
-    auto p = VirtualAlloc(mem::ptr(address), 65536, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     auto p = mmap(mem::ptr(address), 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-#endif
     assert(p == mem::ptr(address));
 }
 void identity() { for(unsigned i=0;i<4;++i) st32(quat+i*4,f32_as_u32(i==3?1.f:0.f)); }

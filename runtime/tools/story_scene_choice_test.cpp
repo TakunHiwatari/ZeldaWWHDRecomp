@@ -6,22 +6,14 @@
 #include <cstring>
 #include <map>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace {
 constexpr uint32_t Arena=0x20000000,Manager=Arena,Window=Arena+0x2000,Scratch=Arena+0x4000,Resource=Arena+0x6000,Entry=Arena+0x8000;
 std::map<uint32_t,void(*)(Cpu*)> hooks;
 bool owns=true,metadata=true,admit=true;unsigned resets=0,routes=0,panes=0,starts=0;uint32_t status=0,metadata_count=8;std::vector<uint32_t> statuses;
 void map(uint32_t at,uint32_t bytes){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(at),bytes,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(at),bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 void original(Cpu*,uint32_t fn){if(fn==0x025F7980)++routes;else{assert(fn==0x027046D4);++panes;}}
 uint32_t call(Cpu* cpu,uint32_t fn,std::initializer_list<uint32_t> args){std::vector<uint32_t>a(args);switch(fn){

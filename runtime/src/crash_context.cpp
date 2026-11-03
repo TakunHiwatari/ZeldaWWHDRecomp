@@ -12,11 +12,7 @@
 #include <cstdlib>
 #include <sstream>
 #include <string>
-#ifdef __APPLE__
-#include <crt_externs.h>
-#elif !defined(_WIN32)
 extern char** environ;
-#endif
 
 namespace crash_context {
 namespace {
@@ -34,13 +30,7 @@ void publish(const std::string& text) {
     revision.fetch_add(1, std::memory_order_seq_cst);
 }
 void environment(std::ostringstream& out) {
-#ifdef __APPLE__
-    char** env = *_NSGetEnviron();
-#elif defined(_WIN32)
-    char** env = _environ;
-#else
     char** env = environ;
-#endif
     for (char** e = env; e && *e; ++e) {
         std::string_view line(*e);
         if (!line.starts_with("WWHD_")) continue;

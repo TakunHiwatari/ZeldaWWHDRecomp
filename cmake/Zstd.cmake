@@ -3,7 +3,7 @@
 #
 # Developer builds use a system zstd when there is one (its CMake package, else pkg-config libzstd),
 # so they need no network. Release builds compile the pinned source below (URL + SHA-256, like the
-# other dependencies in cmake/WindowsDependencies.cmake) into a static library with the project's
+# other dependencies in cmake/BundledDependencies.cmake) into a static library with the project's
 # own compiler, so the shipped wwhd-extract is one self-contained program: WWHD_BUNDLED_ZSTD, on by
 # default with WWHD_BUNDLED_DEPS (the Linux and Windows release builds) and set explicitly by the
 # macOS release build (its runner has a Homebrew libzstd.dylib that must not end up in the release).

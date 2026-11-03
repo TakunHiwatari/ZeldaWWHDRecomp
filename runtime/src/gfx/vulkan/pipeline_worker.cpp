@@ -9,9 +9,6 @@
 #include "platform/host.h"
 #include "stutter_trace.h"
 #include "platform/process_peak_rss.h"
-#ifdef __APPLE__
-#include <mach/mach.h>
-#endif
 #include "worker_metrics.h"
 #include "../../pipeline_groups.h"
 #include <deque>
@@ -126,17 +123,9 @@ std::atomic<size_t> g_evictions{0};
 // the process's memory now (Apple: its physical footprint, which includes the GPU's allocations on unified memory;
 // elsewhere the peak resident size), for the warm's log lines
 uint64_t process_memory() {
-#ifdef __APPLE__
-  task_vm_info_data_t info{};
-  mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
-  if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS)
-    return info.phys_footprint;
-  return 0;
-#else
   process_peak_rss::Sample sample;
   uint64_t bytes = 0;
   return process_peak_rss::query(sample) && process_peak_rss::bytes(sample, bytes) ? bytes : 0;
-#endif
 }
 // Archive prefetch compilers: a few on desktops (an archive brings up to dozens of pipelines a few frames before its
 // first draw), one on phones (memory, few big cores).

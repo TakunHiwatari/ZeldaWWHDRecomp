@@ -35,9 +35,7 @@ void startup(bool,LogicStep) {++startups;assert(story_native_scene_request::star
 void logic(Cpu*) {}
 void state_loaded() {}
 }
-#ifndef _WIN32
 #include <sys/mman.h>
-#endif
 
 namespace story_native_stage_owner_observer {story_native_stage_owner::Tracker&tracker()noexcept{static story_native_stage_owner::Tracker t;return t;}}
 static std::vector<int> calls;
@@ -830,11 +828,7 @@ bool guest_hooks_run_query(Cpu*c,const guestmods::NativeWaitNext&next){auto&t=*n
 int main() {
     assert(!guestmods::hooks_built()&&!g_mod_hook_flags&&!g_mod_bodies&&g_mod_hook_count==0);
     const char* missing="__wwhd_nonexistent_guest_build_config_for_test__.json";
-#ifdef _WIN32
-    _putenv_s("WWHD_GUEST_BUILD_CONFIG",missing);
-#else
     setenv("WWHD_GUEST_BUILD_CONFIG",missing,1);
-#endif
     guestmods::init();
     assert(mods::packages::inspected);       // the package start still ran (a guest package is refused, not run)
     assert(story_actors::installs==0);        // no port service claimed a game function
@@ -854,11 +848,7 @@ int main() {
 int main() {
     ppc_mod_register(33, test_mod_flags, test_mod_bodies);
     const char* missing="__wwhd_nonexistent_guest_build_config_for_test__.json";
-#ifdef _WIN32
-    _putenv_s("WWHD_GUEST_BUILD_CONFIG",missing);
-#else
     setenv("WWHD_GUEST_BUILD_CONFIG",missing,1);
-#endif
     guestmods::init();
     assert(story_scenes::scene_editor);                 // editor previews on
     assert(story_scenes::scene_scratch!=0);             // with the scene player's scratch
@@ -878,11 +868,7 @@ int main() {
     assert(guestmods::hooks_built());
     const char* missing="__wwhd_nonexistent_guest_build_config_for_test__.json";
     assert(!std::filesystem::exists(missing));
-#ifdef _WIN32
-    _putenv_s("WWHD_GUEST_BUILD_CONFIG",missing);
-#else
     setenv("WWHD_GUEST_BUILD_CONFIG",missing,1);
-#endif
     assert(!story_native_scene_request::startup_window_current());
     guestmods::init();
     assert(!story_native_scene_request::startup_window_current());
@@ -917,11 +903,7 @@ int main() {
     // Reserve the exact synthetic guest pages; a hint can move under Guard Malloc.
     // Map only synthetic mod data for string/input/heap service checks.
     constexpr uint32_t data_base=0x7F000000;
-#ifdef _WIN32
-    void* data=VirtualAlloc(mem::ptr(data_base),0x30000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
-#else
     void* data=mmap(mem::ptr(data_base),0x30000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0);
-#endif
     assert(data==mem::ptr(data_base));
     // Typed services select the owning mod by its translated import callsite.
     WWHDGuestModuleV1 module{};module.mem_base=0x7F000000;module.mem_size=4096;
@@ -1036,11 +1018,7 @@ int main() {
 
     // Exercise actual public particle service ABI against captured native boundary.
     {
-#ifdef _WIN32
-        void* particle_mem=VirtualAlloc(mem::ptr(0x10000000),0x10000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
-#else
         void* particle_mem=mmap(mem::ptr(0x10000000),0x10000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0);
-#endif
         assert(particle_mem==mem::ptr(0x10000000));
         st32(0x10005B34,0x10007000);st16(0x1000700E,0xA8);st32(0x10007004,55);st8(0x10007326,11);st8(0x10008326,11);
         mod_actor::particle_identity=true;mod_actor::current.position={12,34,56};
@@ -1142,11 +1120,7 @@ int main() {
     actor_saved=c;actor_callback_throws=true;guestmods::behavior_sink(&c,mod_actor::address+0x1000,mod_actor::BehaviorEvent::Draw,nullptr);actor_callback_throws=false;
     assert(!memcmp(&actor_saved,&c,sizeof c)&&mod_actor::combat_quarantines==2&&mod_actor::quarantined_token==mod_actor::other.token&&!mod_actor::other_attack_live&&!guestmods::g_actor_draw_callback);
 
-#ifdef _WIN32
-    VirtualFree(data,0,MEM_RELEASE);
-#else
     munmap(data,0x30000);
-#endif
     // End the explicit startup fixture and exercise real post-seal rejection.
     outer_issuer_test::run();
     native_hooks_sealed=true;

@@ -9,22 +9,14 @@
 #include <cstring>
 #include <cstdio>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 namespace {
 constexpr uint32_t kLink = 0x11000000, kShip = 0x11010000, kPlay = 0x1046F0B0;  // dComIfGp (GD identity)
 constexpr uint32_t kProc = 0x65F0, kRate = 0x5898, kMax = 0x3C4, kTimer = 0x6916, kSide = 0x69C0;
 constexpr uint32_t kTactWindFn = 0x0257E490, kChangeLadderFn = 0x0242757C;
 void map(uint32_t address) {
-#ifdef _WIN32
-    auto p = VirtualAlloc(mem::ptr(address), 65536, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     auto p = mmap(mem::ptr(address), 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-#endif
     assert(p == mem::ptr(address));
 }
 float f32(uint32_t a) { return u32_as_f32(ld32(a)); }

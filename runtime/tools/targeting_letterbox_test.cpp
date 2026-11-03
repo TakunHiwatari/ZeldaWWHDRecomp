@@ -7,11 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 extern "C" void site_024FC080(Cpu*);
 extern "C" void site_024FF980(Cpu*);
 extern "C" void hook_02515280(Cpu*);
@@ -24,11 +20,7 @@ constexpr uint32_t camera = 0x11000000;
 bool table_write = true;
 void map(uint32_t address) {
     address &= ~65535u;
-#ifdef _WIN32
-    auto p = VirtualAlloc(mem::ptr(address), 65536, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     auto p = mmap(mem::ptr(address), 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-#endif
     assert(p == mem::ptr(address));
 }
 }

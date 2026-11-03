@@ -6,9 +6,6 @@
 #include <memory>
 #include <string>
 #include <thread>
-#ifdef __APPLE__
-extern "C" double CACurrentMediaTime(void);
-#endif
 namespace gfxvk::handoff_trace {
 namespace {
 constexpr size_t Capacity = 262144;
@@ -36,13 +33,8 @@ State* state() {
     return value.get();
 }
 uint64_t now() {
-#ifdef __APPLE__
-    // Same clock and rounding as present_observer::native_now_ns.
-    return static_cast<uint64_t>(std::llround(CACurrentMediaTime() * 1e9));
-#else
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count());
-#endif
 }
 }
 uint64_t native_now_ns() { return now(); }
@@ -93,11 +85,7 @@ bool flush() {
     FILE* f = std::fopen(s->path.c_str(), "w");
     if (!f) return false;
     bool ok = std::fprintf(f, "{\"schema\":2,\"clock\":\"%s\",\"capacity_per_lane\":%zu,\"job_frame_semantics\":\"producer frame at publication; job may span frames\",\"lanes\":[",
-#ifdef __APPLE__
-        "CACurrentMediaTime",
-#else
         "steady_clock; native presentation clock join unavailable",
-#endif
         Capacity) >= 0;
     for (size_t lane = 0; lane < 2; ++lane) {
         auto& buffer = s->lanes[lane];

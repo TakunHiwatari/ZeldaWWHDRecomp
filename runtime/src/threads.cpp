@@ -4,17 +4,9 @@
 // Guest threads run on host pthreads. OS synchronization objects live in guest
 // memory (the game allocates them) and are backed by host objects keyed by
 // their guest address.
-#ifndef _WIN32
 #include <dlfcn.h>
-#endif
-#ifdef __APPLE__
-#include <mach/mach.h>
-#endif
 #include "platform/host.h"
 #include "platform/sleep.h"
-#ifdef __APPLE__
-#include <pthread/qos.h>
-#endif
 
 
 #include <algorithm>
@@ -105,11 +97,7 @@ struct HostThread {
     uint32_t exit_value = 0;
     uint32_t entry = 0, argc = 0, argv = 0;
     uint32_t core = 1;  // emulated core this thread is bound to (for OSGetCoreId)
-#ifdef _WIN32
-    HANDLE pt = nullptr;
-#else
     pthread_t pt{};
-#endif
     // scheduling
     int prio = 16;            // lower runs first; service threads (alarms, audio) use -1
     bool holds_core = false;
@@ -121,10 +109,6 @@ struct HostThread {
     std::chrono::steady_clock::time_point acquired;
     std::atomic<uint64_t> held_ns{0}, wait_ns{0};
     bool is_main = false;      // the game's main thread (run_main; main_profile.h)
-#ifdef __APPLE__
-    mach_port_t mach = 0;     // for CPU time statistics
-    uint64_t last_cpu_us = 0;
-#endif
     // save states: whether the thread is parked at a point where its whole state is its Cpu plus
     // guest memory plus the HLE objects (see park_wait)
     std::atomic<int> wst{0};   // kRunning, kParked or kRequester
@@ -384,18 +368,6 @@ void report_sched() {
         std::string name = mem::read_cstr(ld32(t->guest + osthread::kName));
         // actual CPU time the host gave this thread (vs. time it held its emulated core)
         double cpu = 0;
-#ifdef __APPLE__
-        if (t->mach) {
-            thread_basic_info_data_t info;
-            mach_msg_type_number_t cnt = THREAD_BASIC_INFO_COUNT;
-            if (thread_info(t->mach, THREAD_BASIC_INFO, (thread_info_t)&info, &cnt) == KERN_SUCCESS) {
-                uint64_t us = (uint64_t)info.user_time.seconds * 1000000 + info.user_time.microseconds +
-                              (uint64_t)info.system_time.seconds * 1000000 + info.system_time.microseconds;
-                cpu = 100.0 * (us - t->last_cpu_us) * 1000.0 / span;
-                t->last_cpu_us = us;
-            }
-        }
- #endif
         char buf[192];
         snprintf(buf, sizeof buf, " [%s c%u p%d run %.0f%% cpu %.0f%% wait %.0f%%]", name.empty() ? "main" : name.c_str(), t->core,
                  t->prio, 100.0 * h / span, cpu, 100.0 * w / span);
@@ -502,7 +474,6 @@ static uint32_t classify_ra(uintptr_t ra) {
     auto it = g_ra_cache.find(ra);
     if (it != g_ra_cache.end()) return it->second;
     uint32_t v = 0;
- #ifndef _WIN32
     Dl_info di;
     if (dladdr((void*)ra, &di) && di.dli_sname) {
         const char* n = di.dli_sname;
@@ -515,7 +486,6 @@ static uint32_t classify_ra(uintptr_t ra) {
             v = 1;
         }
     }
- #endif
     g_ra_cache[ra] = v;
     return v;
 }
@@ -531,19 +501,9 @@ __attribute__((noinline)) static void try_entry_park(HostThread* t, Cpu* c) {
         if (!g_frozen || t == g_frz_owner) return;
     }
     if (mode == 2 && (!t->has_target || c->r[1] != t->tgt_r1 || c->lr != t->tgt_lr)) return;
-#ifdef _WIN32
-    // Entry parking requires host-frame symbol classification; Windows stack unwinding needs
-    // a dedicated implementation. Ordinary waits remain saveable; never guess a safe frame.
-    return;
-    uintptr_t hi=0,lo=0;
-#elif defined(__APPLE__)
-    pthread_t self = pthread_self();
-    uintptr_t hi = (uintptr_t)pthread_get_stackaddr_np(self), lo = hi - pthread_get_stacksize_np(self);
-#else
     pthread_attr_t attr; pthread_getattr_np(pthread_self(),&attr);
     void* stack; size_t size; pthread_attr_getstack(&attr,&stack,&size);pthread_attr_destroy(&attr);
     uintptr_t lo=(uintptr_t)stack, hi=lo+size;
-#endif
     uintptr_t fp = (uintptr_t)__builtin_frame_address(0);
     uint32_t fn = 0;
     for (int depth = 0; fp >= lo && fp < hi; depth++) {
@@ -554,12 +514,8 @@ __attribute__((noinline)) static void try_entry_park(HostThread* t, Cpu* c) {
             static const bool dbg = getenv("WWHD_STATE_DEBUG") != nullptr;
             static std::atomic<int> logged{0};
             if (dbg && logged++ < 20) {
-#ifdef _WIN32
-                const char* n = "?";
-#else
                 Dl_info di;
                 const char* n = dladdr((void*)ra, &di) && di.dli_sname ? di.dli_sname : "?";
-#endif
                 LOG("[savestate] %s: no entry park, host frame %s (depth %d)", threads::thread_name(t).c_str(), n, depth);
             }
             return;
@@ -645,9 +601,6 @@ static void* thread_main(void* p) {
         static std::atomic<bool> hinted{false};
         if (name.empty() && !hinted.exchange(true)) perf_hint::add_current_thread("game"), thread_sampler::add_current_thread("game");
     }
-#ifdef __APPLE__
-    ht->mach = pthread_mach_thread_np(pthread_self());
-#endif
     if (ht->is_main) mainprof::start(&ht->cpu);
     // keep guest threads on performance cores (see host::boost_thread_priority): the default QoS
     // let macOS park them on efficiency cores, which showed up as the main thread holding its core
@@ -680,20 +633,12 @@ static void* thread_main(void* p) {
     return nullptr;
 }
 
-#ifdef _WIN32
-static DWORD WINAPI windows_thread_main(void* p) { thread_main(p); return 0; }
-#endif
 static void start_host_thread(HostThread* ht) {
-#ifdef _WIN32
-    ht->pt=CreateThread(nullptr,64<<20,windows_thread_main,ht,STACK_SIZE_PARAM_IS_A_RESERVATION,nullptr);
-    if(!ht->pt)fatal("cannot create guest thread (error=%lu)",GetLastError());
-#else
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, 64 << 20);  // deep guest call chains recurse on the host stack
     pthread_create(&ht->pt, &attr, thread_main, ht);
     pthread_attr_destroy(&attr);
-#endif
 }
 
 static void init_cpu(Cpu& c, uint32_t stack_top) {
@@ -772,11 +717,7 @@ void run_main(const LoadedModule& m, int argc, uint32_t argv) {
     ht->suspend = 0;
     ht->started = true;
     start_host_thread(ht);
-#ifdef _WIN32
-    WaitForSingleObject(ht->pt,INFINITE); CloseHandle(ht->pt); ht->pt=nullptr;
-#else
     pthread_join(ht->pt, nullptr);
-#endif
 }
 
 Cpu* make_service_cpu(const char* name, uint32_t stack_size) {

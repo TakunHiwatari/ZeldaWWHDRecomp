@@ -14,11 +14,7 @@
 #include <cstdint>
 #include <utility>
 #include <memory>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 namespace guestmods {class NativeRestoreTrackerIssuer {public:
  static auto acquire(const story_native_restore_resume::Boundary&b,Cpu*c){using namespace story_native_event_depth;return Tracker::restore_provisional(b,c,{{1,1,true},{2,2,true},{3,3,true},true},[]{return true;});}
 };}
@@ -26,19 +22,11 @@ namespace story_native_wait_runtime {class NativeResumeFrontIssuer {public:
  static auto capture(std::atomic<story_native_wait_runtime_controller::Context*>&c,std::atomic<story_native_event_depth::Tracker*>&d){return story_native_restore_front::Front(c,d);}
 };}
 static uint8_t*cross_map(){
-#ifdef _WIN32
- auto*p=VirtualAlloc(PPC_MEM_BASE+0x60050000,0x7000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
-#else
  auto*p=mmap(PPC_MEM_BASE+0x60050000,0x7000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON|MAP_FIXED,-1,0);
-#endif
  assert(p==PPC_MEM_BASE+0x60050000);return static_cast<uint8_t*>(p);
 }
 static void cross_unmap(uint8_t*p){
-#ifdef _WIN32
- assert(VirtualFree(p,0,MEM_RELEASE));
-#else
  assert(!munmap(p,0x7000));
-#endif
 }
 static std::function<void(Cpu*,const story_native_restore_resume::Boundary&)>cross_observer;
 #define STORY_NATIVE_RUN_REAL_MODEL

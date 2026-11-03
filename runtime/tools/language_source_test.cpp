@@ -22,11 +22,7 @@
 #include "runtime.h"
 #include "savestate.h"
 
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 // hle/fs.cpp reports opened language packs to the right-to-left text support (not under test)
 namespace rtl_text { void language_pack_opened(const std::string&) {} }
 namespace game_layouts { void note_open(const std::string&, const std::string&) {} }
@@ -91,11 +87,7 @@ static void put(const fs::path& p, const std::string& bytes) {
 int main() {
     auto address = mem::ptr(base);
     constexpr size_t memory_size = 65536;
-#ifdef _WIN32
-    auto memory = VirtualAlloc(address, memory_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     auto memory = mmap(address, memory_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-#endif
     assert(memory == address);
     const fs::path root = fs::temp_directory_path() /
                           ("wwhd-langsrc-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -118,11 +110,7 @@ int main() {
     config::game_dir = game.string();
     config::save_dir = (root / "save").string();
     fs::create_directories(root / "save");
-#ifdef _WIN32
-    _putenv_s("WWHD_LANG_DIR", "");
-#else
     unsetenv("WWHD_LANG_DIR");
-#endif
 
     assert(fs::path(game_lang::sources_dir()) == lang);
     assert((game_lang::available() == std::vector<int>{1, 2, 5}));
@@ -190,10 +178,6 @@ int main() {
            game_lang::options_language(4) == 4 && game_lang::options_language(0) == 0);
 
     fs::remove_all(root);
-#ifdef _WIN32
-    VirtualFree(memory, 0, MEM_RELEASE);
-#else
     munmap(memory, memory_size);
-#endif
     std::cout << "language_source_test: synthetic European/Japanese packs found, chosen and read through the guest FS\n";
 }

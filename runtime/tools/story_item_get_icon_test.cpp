@@ -14,11 +14,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 void log_msg(const char*, ...) {}
 
@@ -28,11 +24,7 @@ namespace hud = guestmods::hud;
 constexpr uint32_t kArena = 0x20000000, kItem = kArena + 0x1000;
 
 void map(uint32_t at, uint32_t size) {
-#ifdef _WIN32
-    assert(VirtualAlloc(mem::ptr(at), size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
-#else
     assert(mmap(mem::ptr(at), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != MAP_FAILED);
-#endif
 }
 
 unsigned originals = 0, loads = 0;

@@ -5,21 +5,13 @@
 #include <cassert>
 #include <cstring>
 #include <map>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace {
 constexpr uint32_t Arena=0x60010000,Base=0x20000000;
 std::map<uint32_t,void(*)(Cpu*)> hooks;unsigned delegated=0;
 void map(uint32_t a,uint32_t n){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(a),n,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(a),n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 void original(Cpu*c,uint32_t){++delegated;c->r[3]=0;}
 void fixture(story_enemy_ownership::Kind k,uint32_t a,uint32_t pid,uint32_t params){

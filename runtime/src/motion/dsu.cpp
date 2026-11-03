@@ -6,19 +6,6 @@
 #include <cstdio>
 #include <cstring>
 
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-using socket_t = SOCKET;
-static constexpr socket_t kNoSocket = INVALID_SOCKET;
-static void close_socket(socket_t s) { closesocket(s); }
-#else
 #include <cerrno>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -29,7 +16,6 @@ static void close_socket(socket_t s) { closesocket(s); }
 using socket_t = int;
 static constexpr socket_t kNoSocket = -1;
 static void close_socket(socket_t s) { close(s); }
-#endif
 
 void log_msg(const char* fmt, ...);
 
@@ -168,14 +154,6 @@ std::string Client::status() const {
 }
 
 void Client::run(std::string host, uint16_t port, uint8_t slot) {
-#ifdef _WIN32
-    WSADATA wsa;
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
-        std::lock_guard lk(mu_);
-        status_ = "network unavailable";
-        return;
-    }
-#endif
     auto set_status = [&](const std::string& s) {
         std::lock_guard lk(mu_);
         if (s != status_) log_msg("[gyro] Cemuhook %s:%u: %s", host.c_str(), (unsigned)port, s.c_str());
@@ -217,13 +195,8 @@ void Client::run(std::string host, uint16_t port, uint8_t slot) {
                 set_status("no socket");
                 continue;
             }
-#ifdef _WIN32
-            DWORD tv = 100;
-            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
-#else
             timeval tv{0, 100000};
             setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-#endif
             next_request = 0;
             set_status("waiting for the server");
         }
@@ -249,9 +222,6 @@ void Client::run(std::string host, uint16_t port, uint8_t slot) {
         sink_(d);
     }
     if (s != kNoSocket) close_socket(s);
-#ifdef _WIN32
-    WSACleanup();
-#endif
 }
 
 }  // namespace dsu

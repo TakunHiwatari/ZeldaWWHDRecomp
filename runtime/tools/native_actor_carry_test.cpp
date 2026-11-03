@@ -4,11 +4,7 @@
 #include <cassert>
 #include <cstring>
 #include <map>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace {
 constexpr uint32_t Play=0x20000000,Link=0x20010000,Prop=0x20020000,Enemy=0x20021000,UnownedActor=0x20022000;
@@ -23,11 +19,7 @@ void trace(uint32_t a){assert(a==Prop||a==Enemy);++traces;}
 void run(uint32_t caller,uint32_t target,uint32_t expected){st32(Link+0x65B8,target);Cpu c{};c.r[3]=caller;c.r[4]=0x12345678;c.pc=0x87654321;c.f[2].ps0=4.5;Cpu before=c;before.r[3]=expected;hooks.at(0x023ED0F0)(&c);assert(std::memcmp(&before,&c,sizeof c)==0);}
 }
 int main(){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(Play),0x30000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(Play),0x30000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 using namespace native_actor_carry;auto owner=[](uint32_t){return std::string();};auto conflict=[](uint32_t){return std::string("foreign");};auto replace=[](uint32_t a,void(*fn)(Cpu*)){hooks[a]=fn;};
 assert(!configure(nullptr,invoke)&&configure(original,invoke)&&configure(original,invoke)&&!configure(wrong_original,invoke));
 assert(!install(owner,replace)&&hooks.empty());assert(!register_guard("",prop)&&!register_guard("props",nullptr));

@@ -5,11 +5,7 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace N=mod_actor_native_combat;
 namespace {
@@ -19,11 +15,7 @@ bool verify(const N::SourceIdentity&i){return valid&&i.actor==identity.actor&&i.
 uint32_t invoke(Cpu*c,uint32_t f,std::initializer_list<uint32_t> args){assert(f==0x025D8870);const int32_t item_bit=int32_t(args.begin()[2]);assert((item_bit>=-1&&item_bit<=79)||item_bit==127);assert((std::vector<uint32_t>(args)==std::vector<uint32_t>{Actor+0x314,0,0xFFFFFFFFu,11,0,0,4,0}));++calls;N::HeartState h{};assert(N::read_heart_state(identity.heart_state,h)&&h.disposition==N::HeartDisposition::Issuing);if(reenter)assert(N::request_heart(c,identity.heart_state,identity,Actor+0x314,11)==N::HeartDisposition::Issuing);c->r[3]=999;c->pc=123;c->f[2].ps0=88;if(fault)throw std::runtime_error("native fault");return result;}
 void clear(){std::memset(mem::ptr(State),0,32);}
 void map(uint32_t p,uint32_t n){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(p),n,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(p),n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 }
 int main(){map(Actor,0x10000);map(State,0x10000);assert(!N::configure(nullptr,verify));assert(N::configure(invoke,verify)&&N::configure(invoke,verify));

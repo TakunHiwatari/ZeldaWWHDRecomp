@@ -27,18 +27,10 @@ void set(const char* key,const std::string& value) { g_sets.push_back({key,value
 namespace mods { bool fast_forward_mute(){return false;} }  // fast forward (mods/fast_forward.cpp): not exercised here
 void log_msg(const char*,...) {}
 static void env(const char* key,const char* value) {
-#ifdef _WIN32
- _putenv_s(key,value);
-#else
  setenv(key,value,1);
-#endif
 }
 static void unenv(const char* key) {  // a saved setting must win over an inherited environment
-#ifdef _WIN32
- _putenv_s(key,"");
-#else
  unsetenv(key);
-#endif
 }
 static int16_t sample(const char* path,long frame) {  // the left channel of one stereo frame
  std::ifstream f(path,std::ios::binary);f.seekg(44+frame*4);int16_t value=0;f.read(reinterpret_cast<char*>(&value),2);return value;

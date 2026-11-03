@@ -13,11 +13,7 @@
 #include <map>
 #include <string>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 using namespace story_treasure;
 using story_chart::kResultDone;
@@ -35,11 +31,7 @@ constexpr uint32_t kMap = kSave + 0xE4, kMapOpen = kMap + 0x20, kMapComplete = k
 constexpr uint32_t kIsOpenMap = 0x025B80C8, kIsCompleteMap = 0x025B8228, kOnCompleteMap = 0x025B8140, kEndSalvage = 0x02465D30;
 
 void* map(uint32_t at, uint32_t size) {
-#ifdef _WIN32
-    return VirtualAlloc(mem::ptr(at), size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     return mmap(mem::ptr(at), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-#endif
 }
 
 std::map<uint32_t, void (*)(Cpu*)> hooked;

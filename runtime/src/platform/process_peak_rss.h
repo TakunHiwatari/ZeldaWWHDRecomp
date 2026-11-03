@@ -4,9 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
-#if !defined(_WIN32)
 #include <sys/resource.h>
-#endif
 
 namespace process_peak_rss {
 enum class Unit { Bytes, KiB };
@@ -25,21 +23,12 @@ inline bool bytes(const Sample &sample, uint64_t &result) {
   return true;
 }
 inline bool query(Sample &result) {
-#if defined(_WIN32)
-  (void)result;
-  return false;
-#else
   rusage usage{};
   if (getrusage(RUSAGE_SELF, &usage) != 0)
     return false;
   result.raw = usage.ru_maxrss;
-#if defined(__APPLE__)
-  result.unit = Unit::Bytes;
-#else
   result.unit = Unit::KiB;
-#endif
   return true;
-#endif
 }
 // Injection seam also proves a disabled endpoint never calls the OS sampler.
 using Query = bool (*)(Sample &);

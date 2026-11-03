@@ -16,14 +16,10 @@ void set_window_aspect(float) {}
 } // namespace aspect
 // value nullptr removes the variable
 static void test_env(const char *name, const char *value) {
-#ifdef _WIN32
-    _putenv_s(name, value ? value : "");
-#else
     if (value)
         setenv(name, value, 1);
     else
         unsetenv(name);
-#endif
 }
 static bool near(float a, float b) { return std::fabs(a - b) < 0.002f; }
 int main() {

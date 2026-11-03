@@ -5,7 +5,7 @@
 #include <cmath>
 
 // Hosts with HDR output (Vulkan, SDL host): Windows and desktop Linux.
-#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+#if (!defined(__ANDROID__))
 #define WWHD_HDR_OUTPUT 1
 #endif
 

@@ -5,14 +5,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <stdexcept>
-#ifdef _WIN32
-#include <fcntl.h>
-#include <io.h>
-#include <sys/stat.h>
-#else
 #include <fcntl.h>
 #include <unistd.h>
-#endif
 
 namespace host {
 class DownloadFile {
@@ -23,19 +17,10 @@ class DownloadFile {
 public:
     DownloadFile(const std::filesystem::path& path,uint64_t limit):path_(path),limit_(limit) {
         if(!limit)exception_report::raise("Invalid download size limit");
-#ifdef _WIN32
-        int fd=_wopen(path.c_str(),_O_WRONLY|_O_CREAT|_O_EXCL|_O_BINARY,_S_IREAD|_S_IWRITE);
-#else
         int fd=open(path.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
-#endif
         if(fd<0)exception_report::raise("Cannot create download file");
-#ifdef _WIN32
-        file_=_fdopen(fd,"wb");
-        if(!file_)_close(fd);
-#else
         file_=fdopen(fd,"wb");
         if(!file_)close(fd);
-#endif
         if(!file_){std::error_code error;std::filesystem::remove(path_,error);exception_report::raise("Cannot open download file");}
     }
     DownloadFile(const DownloadFile&)=delete;

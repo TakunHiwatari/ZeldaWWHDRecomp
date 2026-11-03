@@ -6,11 +6,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "mods/native_actor_profiles.h"
 #include "runtime.h"
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace {std::map<uint32_t,void(*)(Cpu*)> hooks;unsigned originals=0,notifications=0;uint32_t retired_actor=0;
 void before_delete(uint32_t a,uint32_t pid,uint16_t profile) noexcept {assert(a==0x10000000&&pid==77&&profile==0x1D8);++notifications;retired_actor=a;}
@@ -18,16 +14,8 @@ void other_delete(uint32_t,uint32_t,uint16_t) noexcept {}
 template<unsigned N> void bounded_listener(uint32_t,uint32_t,uint16_t) noexcept {}
 void original(Cpu*c,uint32_t f){assert(f==0x025E10E0||f==0x025DD414||f==0x025D4B4C);if(f==0x025D4B4C&&c->r[3]==0x10000000)assert(retired_actor==c->r[3]);++originals;c->r[3]=0x12345678;}}
 int main(){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(0x60000000),0x4000,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(0x60000000),0x4000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(0x10000000),0x1000,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(0x10000000),0x1000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 using namespace native_actor_profiles;
 assert(!add_before_delete_listener("",before_delete));
 assert(!add_before_delete_listener("retire",nullptr));

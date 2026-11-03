@@ -9,40 +9,15 @@
 #include <thread>
 #include <vector>
 
-#if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#endif
 
 namespace editor_mcp {
 namespace {
-#if defined(_WIN32)
-using socket_t = SOCKET;
-constexpr socket_t kNoSocket = INVALID_SOCKET;
-void close_socket(socket_t s) { closesocket(s); }
-int poll_one(socket_t s, int ms) {
-    WSAPOLLFD p{s, POLLRDNORM, 0};
-    return WSAPoll(&p, 1, ms);
-}
-bool net_init() {
-    static const bool ok = [] {
-        WSADATA d;
-        return WSAStartup(MAKEWORD(2, 2), &d) == 0;
-    }();
-    return ok;
-}
-constexpr int kSendFlags = 0;
-#else
 using socket_t = int;
 constexpr socket_t kNoSocket = -1;
 void close_socket(socket_t s) { close(s); }
@@ -55,7 +30,6 @@ bool net_init() { return true; }
 constexpr int kSendFlags = MSG_NOSIGNAL;
 #else
 constexpr int kSendFlags = 0;
-#endif
 #endif
 
 void no_sigpipe(socket_t s) {
@@ -81,11 +55,7 @@ socket_t listen_on(bool v6, int port, std::string& why) {
     socket_t s = socket(v6 ? AF_INET6 : AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == kNoSocket) return why = "no socket", kNoSocket;
     int one = 1;
-#if defined(_WIN32)
-    setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*)&one, sizeof one);  // nobody else on this port
-#else
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);  // a restart while the old port is in TIME_WAIT
-#endif
     int rc;
     if (v6) {
         setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, (const char*)&one, sizeof one);

@@ -5,12 +5,6 @@
 #include <cstring>
 #include <cstdio>
 #include <string>
-#ifdef __APPLE__
-#include <mach/mach.h>
-#elif defined(_WIN32)
-#include <windows.h>
-#include <psapi.h>
-#endif
 namespace crash_memory {
 namespace {
 constexpr size_t maxBytes=16*1024*1024, maxSections=64, summaryCapacity=1024;
@@ -60,14 +54,7 @@ void install(std::vector<Section> sections,const uint8_t* live_guest_base){
 void refresh(uint32_t guest_threads,uint32_t runtime_top){
  if(!active.load(std::memory_order_acquire))return;
  uint64_t rss=0;bool available=false;
-#ifdef __APPLE__
- mach_task_basic_info info{};mach_msg_type_number_t count=MACH_TASK_BASIC_INFO_COUNT;
- if(task_info(mach_task_self(),MACH_TASK_BASIC_INFO,reinterpret_cast<task_info_t>(&info),&count)==KERN_SUCCESS){rss=info.resident_size;available=true;}
-#elif defined(_WIN32)
- PROCESS_MEMORY_COUNTERS info{};if(GetProcessMemoryInfo(GetCurrentProcess(),&info,sizeof info)){rss=info.WorkingSetSize;available=true;}
-#else
  if(FILE* f=std::fopen("/proc/self/status","r")){char line[160];while(std::fgets(line,sizeof line,f)){unsigned long long kb;if(std::sscanf(line,"VmRSS: %llu kB",&kb)==1){rss=kb*1024;available=true;break;}}std::fclose(f);}
-#endif
  char text[summaryCapacity];int n=std::snprintf(text,sizeof text,
   "guest memory summary (latest normal-thread snapshot): reserved=00010000..FFFFFFFF (not resident bytes or permissions); null guard=00000000..0000FFFF\n"
   "  MEM2=10000000..4FFFFFFF runtime=60000000..6FFFFFFF runtime_top=%08X foreground=E0000000..E27FFFFF MEM1=F4000000..F5FFFFFF\n"

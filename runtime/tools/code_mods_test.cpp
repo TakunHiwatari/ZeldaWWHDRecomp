@@ -14,18 +14,10 @@ std::mutex settings_mutex;
 std::map<std::string,std::string> settings;
 std::string queued;
 void env(const char* key,const std::string& value){
-#ifdef _WIN32
-    _putenv_s(key,value.c_str());
-#else
     setenv(key,value.c_str(),1);
-#endif
 }
 void clear_env(const char* key){
-#ifdef _WIN32
-    _putenv_s(key, "");
-#else
     unsetenv(key);
-#endif
 }
 }
 namespace hostui {

@@ -8,11 +8,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "mods/story_world_grapple.h"
 #include "runtime.h"
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace {
 constexpr uint32_t Arena=0x60000000,Base=0x20000000,Parent=Base+0x1000,Proxy=Base+0x2000,Rope=Base+0x4000,Play=Base+0x8000,Link=Base+0x10000;
@@ -21,11 +17,7 @@ bool owner=true,rope_live=true,proxy_live=false,emit_events=false,detach=false,s
 unsigned native_candidates=0,native_moves=0,native_events=0,proxy_deletes=0,rope_deletes=0;
 native_actor_profiles::BaseAllocated allocated=nullptr;
 void map(uint32_t a,uint32_t n){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(a),n,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(a),n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 void method(unsigned n,Cpu*c,uint32_t a){c->r[3]=a;methods.at(ld32(profile+0x30+n*4))(c);}
 void original(Cpu*c,uint32_t fn){if(fn==0x0216DD3C){++native_candidates;c->r[3]=0;return;}if(fn==0x025B8B68){++native_events;return;}assert(fn==0x0216F7FC);++native_moves;const uint32_t rope=c->r[3];if(select_inside)st32(rope+0x267C,Proxy);if(emit_events)for(uint32_t bit:{0x540u,0x580u,0x420u,0x123u}){Cpu event=*c;event.r[3]=Play;event.r[4]=bit;hooks.at(0x025B8B68)(&event);}if(detach&&(ld32(Link+0x3C0)&0x40000000)){st32(rope+0x267C,0);st32(rope+0x3F8,0);}}

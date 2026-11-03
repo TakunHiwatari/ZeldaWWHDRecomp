@@ -664,11 +664,7 @@ std::map<std::string,Live> live; // game thread exclusively
 std::vector<std::string> live_order;
 const Value& option(void* c,const char* id){return static_cast<Context*>(c)->config.get(id?id:"");}
 void unload(Live& item){if(item.initialized&&item.api.on_unload)item.api.on_unload(item.api.instance);for(const auto& [id,on]:item.previous)if(const auto* e=manager::find(id))e->apply(on);if(item.library){
-#ifdef _WIN32
-    FreeLibrary(static_cast<HMODULE>(item.library));
-#else
     dlclose(item.library);
-#endif
 }item.library=nullptr;}
 void load(Live& item,const Record& record,const Value& configuration){
     item.kind=record.manifest.kind;item.context=std::make_unique<Context>();auto& c=*item.context;c.id=record.manifest.id;c.path=record.path.string();c.config=configuration;
@@ -676,11 +672,7 @@ void load(Live& item,const Record& record,const Value& configuration){
         if(e->restart_required){std::lock_guard guard(mutex);const auto& saved=profile().get("builtins").get(id);if(saved.type==Value::Bool)item.previous[id]=saved.boolean;}
         e->apply(on);}return;}
     auto path=record.path/record.manifest.binary;
-#ifdef _WIN32
-    item.library=LoadLibraryW(path.wstring().c_str());require(item.library,"Cannot load native mod library");auto init=reinterpret_cast<WWHDModInitV1>(GetProcAddress(static_cast<HMODULE>(item.library),"wwhd_mod_init_v1"));
-#else
     item.library=dlopen(path.c_str(),RTLD_NOW|RTLD_LOCAL);if(!item.library){const char* reason=dlerror();exception_report::raise(reason?reason:"Cannot load native library");}auto init=reinterpret_cast<WWHDModInitV1>(dlsym(item.library,"wwhd_mod_init_v1"));
-#endif
     require(init,"Native library has no wwhd_mod_init_v1 entry point");
     c.host={sizeof(WWHDModHostV1),1,&c,kNativeHostGameId,c.path.c_str(),
         [](void*,uint32_t a,void* b,size_t n){return read_memory?read_memory(a,b,n):0;},
@@ -696,16 +688,12 @@ void load(Live& item,const Record& record,const Value& configuration){
 }
 
 std::string platform_key(){
-#ifdef _WIN32
-    std::string key="windows";
-#elif defined(__APPLE__)
-    std::string key="macos";
-#elif defined(__ANDROID__)
+#if defined(__ANDROID__)
     std::string key="android";
 #else
     std::string key="linux";
 #endif
-#if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64)
+#if defined(__aarch64__)
     return key+"-arm64";
 #else
     return key+"-x86_64";

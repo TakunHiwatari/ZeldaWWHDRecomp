@@ -9,12 +9,8 @@
 
 #include "platform/host.h"
 
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <signal.h>
 #include <sys/mman.h>
-#endif
 
 namespace wwatch {
 namespace {
@@ -44,12 +40,7 @@ std::vector<std::pair<uint64_t, uint64_t>> g_pins;  // page ranges [first, last]
 bool set_rw(uint64_t first, uint64_t count, bool writable) {
     void* p = g_base + (first << g_shift);
     size_t n = (size_t)(count << g_shift);
-#ifdef _WIN32
-    DWORD old;
-    return VirtualProtect(p, n, writable ? PAGE_READWRITE : PAGE_READONLY, &old) != 0;
-#else
     return mprotect(p, n, writable ? PROT_READ | PROT_WRITE : PROT_READ) == 0;
-#endif
 }
 
 void stamp_page(uint64_t page, uint64_t v) {
@@ -74,17 +65,6 @@ bool on_write_fault(uintptr_t a) {
     return true;
 }
 
-#ifdef _WIN32
-LONG CALLBACK veh(EXCEPTION_POINTERS* e) {
-    const EXCEPTION_RECORD* r = e->ExceptionRecord;
-    // ExceptionInformation[0] == 1: a write; [1]: the address
-    if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2 && r->ExceptionInformation[0] == 1 &&
-        on_write_fault((uintptr_t)r->ExceptionInformation[1]))
-        return EXCEPTION_CONTINUE_EXECUTION;
-    return EXCEPTION_CONTINUE_SEARCH;
-}
-bool install_handler() { return AddVectoredExceptionHandler(1, veh) != nullptr; }
-#else
 struct sigaction g_old_segv, g_old_bus;
 void handler(int sig, siginfo_t* si, void* uc) {
     // macOS reports a write to a read-only page as SIGBUS, Linux/Android as SIGSEGV
@@ -102,7 +82,6 @@ bool install_handler() {
     sigemptyset(&sa.sa_mask);
     return sigaction(SIGSEGV, &sa, &g_old_segv) == 0 && sigaction(SIGBUS, &sa, &g_old_bus) == 0;
 }
-#endif
 
 bool pinned(uint64_t page) {
     for (auto& [a, b] : g_pins)

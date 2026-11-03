@@ -5,11 +5,7 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace K=mod_actor_knockback;
 namespace {
@@ -28,11 +24,7 @@ uint32_t invoke(Cpu*c,uint32_t f,std::initializer_list<uint32_t> args){auto i=ar
  else assert(false);return 0;
 }
 void map(uint32_t a,uint32_t n){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(a),n,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(a),n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 }
 int main(){map(Actor,0x10000);map(Play,0x10000);st32(Actor+4,7);st8(Actor+0x326,11);Cpu c{};c.r[3]=1;c.pc=2;c.f[1].ps0=3;Cpu saved=c;assert(K::configure(invoke,verify));assert(K::initialize(&c,context,30,90)&&ctors==4);assert(std::memcmp(&c,&saved,sizeof c)==0);assert(ld32(context.acch+0x2C)==Actor+0x314&&ld32(context.acch+0x3C)==0&&ld32(context.acch+0x84)==3);assert(u32_as_f32(ld32(context.circles+0x30))==15&&u32_as_f32(ld32(context.circles+0x80+0x30))==75);

@@ -11,11 +11,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 // Nonidentity code/data mapping catches missing and double translations.
 extern "C" {
 extern const GuestStep g_guest_code_steps[]={{0,0},{0x02000000,0x100000},{0x03000000,0}};
@@ -33,11 +29,7 @@ constexpr uint32_t Play=0x20000000,Control=Play+0x6000,Manager=Play+0xC000,Wrapp
 unsigned get_calls=0,set_calls=0;bool fault=false,reenter=false,bad_metadata=false;uint32_t returned=Emitter;
 P::Burst request{P::Effect::DoorDebris,{100,1040,-201500},1.5f,170,11};
 void map(uint32_t p,uint32_t n){
-#ifdef _WIN32
- assert(VirtualAlloc(mem::ptr(p),n,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
  assert(mmap(mem::ptr(p),n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 uint32_t call(Cpu*c,uint32_t fn,std::initializer_list<uint32_t> args){
  if(fn==GC(0x025200D4)){assert(args.size()==0);++get_calls;c->r[1]=0;c->pc=123;c->f[1].ps0=999;return Play;}
@@ -55,11 +47,7 @@ void ready(){st32(Play+0x5AB0,Control);st32(GD(0x1047B2D4),Manager);st32(0x1047B
 void unchanged(Cpu&c,bool expected){Cpu before=c;std::array<uint8_t,64> frame;std::array<uint8_t,P::kScratchBytes> scratch;std::memcpy(frame.data(),mem::ptr(SP-64),64);std::memcpy(scratch.data(),mem::ptr(Scratch),scratch.size());assert(P::burst(&c,request)==expected);assert(std::memcmp(&before,&c,sizeof c)==0);assert(std::memcmp(frame.data(),mem::ptr(SP-64),64)==0);assert(std::memcmp(scratch.data(),mem::ptr(Scratch),scratch.size())==0);}
 }
 int main(int argc,char**argv){
-#ifdef _WIN32
- _putenv_s("WWHD_PARTICLE_TRACE","1");
-#else
  setenv("WWHD_PARTICLE_TRACE","1",1);
-#endif
  map(Play,0x20000);map(0x10470000,0x30000);map(0x60010000,0x21000);ready();
  P::Effect effect=P::Effect::Dust;assert(P::from_name("door-debris",effect)&&effect==P::Effect::DoorDebris);assert(!P::from_name("dust",effect)&&!P::from_name("81B2",effect)&&!P::from_name("unknown",effect));assert(P::name(P::Effect::DoorDebris)=="door-debris"&&P::name(P::Effect::Dust).empty());
  assert(!P::configure(nullptr,Scratch,P::kScratchBytes));assert(!P::configure(call,0x68000000,P::kScratchBytes));assert(!P::configure(call,Scratch,P::kScratchBytes-1));assert(!P::configure(call,Scratch,P::kScratchBytes,P::kDustMask));

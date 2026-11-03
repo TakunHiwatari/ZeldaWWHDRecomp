@@ -4,11 +4,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 extern "C" void hook_025C5A8C(Cpu*);
 extern "C" void hook_026E9A38(Cpu*);
@@ -22,11 +18,7 @@ uint64_t step = 0;
 float fraction = 1;
 unsigned calls = 0, refreshes = 0;
 void map(uint32_t address, size_t size) {
-#ifdef _WIN32
-    auto p = VirtualAlloc(mem::ptr(address), size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     auto p = mmap(mem::ptr(address), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-#endif
     assert(p == mem::ptr(address));
 }
 }

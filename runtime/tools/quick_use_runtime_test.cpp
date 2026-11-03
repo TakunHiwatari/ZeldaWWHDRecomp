@@ -10,11 +10,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <initializer_list>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 #ifdef QUICK_USE_SHIFTED_MAP
 extern "C" {
 const GuestStep g_guest_code_steps[] = {{0x02000000, 4}};
@@ -51,11 +47,7 @@ unsigned slot;
 bool bow(uint16_t id) { return id == 0x27 || id == 0x35 || id == 0x36; }
 uint32_t proc(uint16_t id) { return bow(id) ? 0x95 : id == 0x2F ? 0x84 : id == 0x25 ? 0x7D : 0x81; }
 void map(uint32_t address) {
-#ifdef _WIN32
-    auto p = VirtualAlloc(mem::ptr(address), 65536, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     auto p = mmap(mem::ptr(address), 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-#endif
     assert(p == mem::ptr(address));
 }
 Cpu cpu() {

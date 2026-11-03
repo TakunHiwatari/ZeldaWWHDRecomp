@@ -7,11 +7,7 @@
 #include "mods/guest_audio.h"
 #include <cassert>
 #include <fstream>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 // ax.cpp's sound trace reads the host clock; Windows' linker keeps that code (no section GC there)
 namespace timebase { uint64_t now() { return 0; } }
@@ -50,11 +46,7 @@ uint32_t guest_call(Cpu *, uint32_t fn, std::initializer_list<uint32_t> args) {
     return 0;
 }
 static void env(const char *key, const char *value) {
-#ifdef _WIN32
-    _putenv_s(key, value);
-#else
     setenv(key, value, 1);
-#endif
 }
 static uint32_t le(const unsigned char *p, int n) {
     uint32_t v = 0;
@@ -66,11 +58,7 @@ int main(int argc, char **argv) {
     assert(argc == 3 || argc == 4);
     const int channels = argc == 4 ? 2 : 6;
     const int header_size = channels == 2 ? 44 : 68;
-#ifdef _WIN32
-    void *memory = VirtualAlloc(PPC_MEM_BASE, 0x100000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     void *memory = mmap(PPC_MEM_BASE, 0x100000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
-#endif
     assert(memory == PPC_MEM_BASE);
     env("WWHD_NO_AUDIO", "1");
     env("WWHD_AUDIO_OUTPUT", "auto");
@@ -207,9 +195,5 @@ int main(int argc, char **argv) {
     }
     in.close();
     std::remove(argv[1]);
-#ifdef _WIN32
-    VirtualFree(memory, 0, MEM_RELEASE);
-#else
     munmap(memory, 0x100000);
-#endif
 }

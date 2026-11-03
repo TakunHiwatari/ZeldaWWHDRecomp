@@ -8,9 +8,7 @@
 #include <cstdio>
 #include <unordered_set>
 #include <zlib.h>
-#ifndef _WIN32
 #include <sys/resource.h>
-#endif
 
 using gfxvk::GraphicsPipelineState;
 using pipeline_test::state;
@@ -60,12 +58,8 @@ int main(int argc, char** argv) {
     auto encoded=std::string(argv[1]) == "--profile-decode" ? std::vector<uint8_t>{} : encode_local_pipeline_recipes(fingerprint,recipes);
     const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();
     uint64_t rss=0;
-#ifndef _WIN32
     rusage usage{}; getrusage(RUSAGE_SELF,&usage); rss=usage.ru_maxrss;
-#ifndef __APPLE__
     rss*=1024;
-#endif
-#endif
     std::printf("recipes=%zu bytes=%zu local_v2_bytes=%zu spirv_bytes=%zu unique_spirv_bytes=%zu decode_encode_us=%lld peak_rss_bytes=%llu\n",recipes.size(),bytes.size(),encoded.size(),words*4,uniqueWords*4,(long long)elapsed,(unsigned long long)rss);
     return 0;
   }

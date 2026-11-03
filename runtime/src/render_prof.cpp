@@ -14,14 +14,7 @@
 #include <string>
 #include <utility>
 #include <vector>
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
 #include <time.h>
-#endif
 
 #include "runtime.h"
 
@@ -64,16 +57,9 @@ uint64_t now_ns() {
                std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 uint64_t thread_cpu_ns() {
-#ifdef _WIN32
-    FILETIME c, e, k, u;
-    if (!GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u)) return 0;
-    auto v = [](FILETIME f) { return ((uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime) * 100; };
-    return v(k) + v(u);
-#else
     timespec t{};
     if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)) return 0;
     return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
-#endif
 }
 
 // ---------------------------------------------------------------- render-thread state

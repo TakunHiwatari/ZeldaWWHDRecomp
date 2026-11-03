@@ -9,11 +9,7 @@
 #include <cassert>
 #include <cstdio>
 #include <map>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 void log_msg(const char*, ...) {}
 namespace {
@@ -22,11 +18,7 @@ constexpr uint32_t Area = 0x15000000, Save = Area, Env = Area + 0x1000, Record =
 std::map<uint32_t, void (*)(Cpu*)> hooks;
 std::map<uint32_t, unsigned> originals;
 void map(uint32_t address, size_t size) {
-#ifdef _WIN32
-    auto p = VirtualAlloc(mem::ptr(address), size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     auto p = mmap(mem::ptr(address), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-#endif
     assert(p == mem::ptr(address));
 }
 // the game's own: a backwards change counts a day and runs the day change

@@ -15,8 +15,6 @@
 // rounded to whole 1/1024 metres anyway; this keeps the values before rounding the same too).
 #if defined(__clang__)
 #pragma clang fp contract(off)
-#elif defined(_MSC_VER)
-#pragma fp_contract(off)
 #endif
 
 namespace editor::water {

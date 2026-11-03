@@ -5,11 +5,7 @@
 #include <array>
 #include <cassert>
 #include <cstring>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*, ...) {}
 namespace ss { void notice(const std::string&) {} }
 namespace true60 { float test_dt = 1; float dt() { return test_dt; } }
@@ -22,11 +18,7 @@ uint32_t guest_call(Cpu* cpu, uint32_t address, std::initializer_list<uint32_t> 
     return 0;
 }
 static void map(uint32_t address, size_t size) {
-#ifdef _WIN32
-    auto p = VirtualAlloc(mem::ptr(address), size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     auto p = mmap(mem::ptr(address), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-#endif
     assert(p == mem::ptr(address));
 }
 int main() {

@@ -14,11 +14,7 @@
 #include <fstream>
 #include <string>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 using namespace story_items;
 
@@ -31,11 +27,7 @@ namespace {
 constexpr uint32_t kGlobals = 0x101F0000, kArena = 0x20000000, kSave = kArena;
 
 void* map(uint32_t at, uint32_t size) {
-#ifdef _WIN32
-    return VirtualAlloc(mem::ptr(at), size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     return mmap(mem::ptr(at), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-#endif
 }
 
 std::vector<std::string> calls;

@@ -15,11 +15,7 @@
 #include <map>
 #include <string>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 void log_msg(const char*, ...) {}
 
@@ -28,11 +24,7 @@ using item_icons::Bytes;
 constexpr uint32_t kArchive = 0x20000000, kMgr = 0x20F00000, kName = 0x20F00100;
 
 void map(uint32_t at, uint32_t size) {
-#ifdef _WIN32
-    assert(VirtualAlloc(mem::ptr(at), size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
-#else
     assert(mmap(mem::ptr(at), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != MAP_FAILED);
-#endif
 }
 void put32(Bytes& b, uint32_t v) {
     for (int s = 24; s >= 0; s -= 8) b.push_back(uint8_t(v >> s));

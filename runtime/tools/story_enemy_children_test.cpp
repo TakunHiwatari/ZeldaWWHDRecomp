@@ -8,11 +8,7 @@
 #include <cassert>
 #include <cstring>
 #include <map>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace o=story_enemy_ownership;
 namespace {
@@ -58,11 +54,7 @@ bool available(const std::function<std::string(uint32_t)>&){return true;}
 bool install(const std::function<std::string(uint32_t)>&,const std::function<void(uint32_t,void(*)(Cpu*))>&){return true;}
 }
 int main(){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(Parent),0x10000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));assert(VirtualAlloc(mem::ptr(0x10460000),0x10000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(Parent),0x10000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);assert(mmap(mem::ptr(0x10460000),0x10000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 using namespace story_enemy_children;assert(configure(original,invoke,[](const o::LineageInfo&i){assert((i.source==1&&i.source_pid==10)||(i.source==2&&i.source_pid==20));++notices;}));
 auto owner=[](uint32_t){return std::string();};auto conflict=[](uint32_t){return std::string("foreign");};auto replace=[](uint32_t f,void(*fn)(Cpu*)){hooks[f]=fn;};assert(!install(conflict,replace)&&hooks.empty());assert(install(owner,replace)&&hooks.size()==15);assert(install(owner,replace));
 actor(Parent,10,0x7FF9,0xFFFFFF04);actor(Child,50,0x1CF,0);actor(Other,51,0x1CF,0);assert(!enter(1,o::Kind::Bokoblin,Parent,2));assert(enter(1,o::Kind::Bokoblin,Parent,3));

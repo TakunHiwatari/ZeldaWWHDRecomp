@@ -13,9 +13,7 @@
 
 #include <atomic>
 #include <cstdio>
-#ifndef _WIN32
 #include <strings.h>
-#endif
 #include <chrono>
 #include <mutex>
 #include <thread>
@@ -105,7 +103,6 @@ std::string host_path_exact(const std::string& guest) {
     return config::game_dir + p;
 }
 
-#ifndef _WIN32
 // Wii U volumes are case-insensitive (the game asks for Common/Audiores, the disc folder is AudioRes);
 // case-sensitive host file systems (Linux, case-sensitive APFS) need the path resolved one component
 // at a time. Exact matches cost one stat(); resolved directories are cached. Components that don't
@@ -144,14 +141,9 @@ std::string resolve_case(const std::string& p) {
     }
     return cur;
 }
-#endif
 
 std::string host_path(const std::string& guest) {
-#ifdef _WIN32
-    return host_path_exact(guest);  // Windows file systems are case-insensitive
-#else
     return resolve_case(host_path_exact(guest));
-#endif
 }
 
 // Optional content mods affect read-only content access only. A content mod's file comes first, then

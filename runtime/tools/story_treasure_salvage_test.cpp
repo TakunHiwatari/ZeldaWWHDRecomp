@@ -13,11 +13,7 @@
 #include <map>
 #include <string>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 using namespace story_treasure;
 
@@ -33,11 +29,7 @@ constexpr uint32_t kStageName = 0x1046F0B0 + 0x5134, kTagData = 0x10475634, kSal
 constexpr uint32_t kRoomReLoader = 0x025C2E8C, kEntry = 0x025B44A0, kCreate = 0x025D5834, kChestDelete = 0x024683D8;
 
 void* map(uint32_t at, uint32_t size) {
-#ifdef _WIN32
-    return VirtualAlloc(mem::ptr(at), size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     return mmap(mem::ptr(at), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-#endif
 }
 
 // the game

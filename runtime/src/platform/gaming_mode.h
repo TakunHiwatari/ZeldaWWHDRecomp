@@ -27,12 +27,8 @@ inline const char* detect(Platform platform, Environment env) {
 inline const char* reason() {
 #if defined(__ANDROID__)
     constexpr auto platform = Platform::Other;
-#elif defined(__linux__) || defined(WWHD_TEST_GAMESCOPE)
-    constexpr auto platform = Platform::Linux;
-#elif defined(_WIN32)
-    constexpr auto platform = Platform::Windows;
 #else
-    constexpr auto platform = Platform::Other;
+    constexpr auto platform = Platform::Linux;
 #endif
     return detect(platform, {std::getenv("XDG_CURRENT_DESKTOP"), std::getenv("WAYLAND_DISPLAY"),
                              std::getenv("GAMESCOPE_WAYLAND_DISPLAY"), std::getenv("WINE_HOST_XDG_CURRENT_DESKTOP")});

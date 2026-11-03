@@ -21,11 +21,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 extern "C" {
 void hook_0286E9F0(Cpu* c);
@@ -1366,11 +1362,7 @@ void concurrent_draw_test() {
 }
 
 int main() {
-#ifdef _WIN32
-    auto memory = VirtualAlloc(mem::ptr(base), kArena, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     auto memory = mmap(mem::ptr(base), kArena, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-#endif
     assert(memory == mem::ptr(base));
     // Prompts/dialogue cached before 3D is enabled must still replay as flat
     // layout draws. Exercise the production scope hooks, including mode changes
@@ -1398,11 +1390,7 @@ int main() {
     }
     gx2::recording = false;gx2::layoutCommands.clear();stereo::set_mode(stereo::Off);
     std::memset(mem::ptr(picture),0,0x100);
-#ifdef _WIN32
-    auto globals = VirtualAlloc(mem::ptr(0x101F0000), 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     auto globals = mmap(mem::ptr(0x101F0000), 0x10000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-#endif
     assert(globals == mem::ptr(0x101F0000));
     st32(GD(0x101F4A50),base+0xE000); st32(base+0xE010,base+0xE100);
     st32(base+0xE104,base+0xE200); st32(base+0xE108,base+0xF000);
@@ -1668,12 +1656,7 @@ int main() {
     shared_patch_test();
     concurrent_draw_test();
 
-#ifdef _WIN32
-    VirtualFree(memory, 0, MEM_RELEASE);
-    VirtualFree(globals, 0, MEM_RELEASE);
-#else
     munmap(memory, kArena);
     munmap(globals, 0x10000);
-#endif
     std::printf("button_glyphs_test: passed (%u prints, %u cached text draws, %u HUD draws)\n", prints, text_draws, picture_draws.load());
 }

@@ -6,11 +6,7 @@
 #include <vector>
 // Exercises guest-owned lifecycle against a deterministic native ABI stand-in.
 #include "mods/story_world_collision_native.h"
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace {
 using namespace story_world_collision;
@@ -19,11 +15,7 @@ uint32_t cursor=Arena+0x40000,body=0,sets=0,registrations=0,releases=0,moves=0,a
 uint32_t heap_free=8*1024*1024,largest=8*1024*1024,parent_free=8*1024*1024,parent_largest=8*1024*1024;
 bool solid_context=true,fail_register=false,fail_set=false;
 void map(uint32_t address,uint32_t bytes){
-#ifdef _WIN32
-    assert(VirtualAlloc(mem::ptr(address),bytes,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
     assert(mmap(mem::ptr(address),bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 uint32_t invoke(Cpu*,uint32_t fn,std::initializer_list<uint32_t> args){const std::vector<uint32_t>a(args);switch(fn){
     case 0x027EC230:return Heap;

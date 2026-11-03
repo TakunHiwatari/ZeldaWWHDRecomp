@@ -1,10 +1,5 @@
 #include "crash_memory.h"
 // Guest memory, RPX loading, function dispatch, logging and HLE registry.
-#ifdef __APPLE__
-#include <mach/mach.h>
-#include <mach/mach_vm.h>
-#include <mach-o/ldsyms.h>
-#endif
 #include "platform/host.h"
 #include "write_watch.h"
 #include <zlib.h>
@@ -100,17 +95,6 @@ namespace mem {
 static std::atomic<uint32_t> g_runtime_top{kRuntimeStart};
 
 void init() {
-#ifdef __APPLE__
-    mach_vm_address_t addr = (mach_vm_address_t)PPC_MEM_BASE;
-    kern_return_t kr = mach_vm_allocate(mach_task_self(), &addr, 0x100000000ull, VM_FLAGS_FIXED);
-    if (kr != KERN_SUCCESS) fatal("cannot reserve guest address space at %p (kr=%d)", PPC_MEM_BASE, kr);
-    // null page guard: catches guest null-pointer accesses
-    mprotect(PPC_MEM_BASE, 0x10000, PROT_NONE);
-#elif defined(_WIN32)
-    void* p = VirtualAlloc(PPC_MEM_BASE, 0x100000000ull, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE);
-    if(p != PPC_MEM_BASE) fatal("cannot reserve guest address space (error=%lu)",GetLastError());
-    DWORD old; if(!VirtualProtect(PPC_MEM_BASE,0x10000,PAGE_NOACCESS,&old)) fatal("cannot protect guest null page");
-#else
     // Never replace existing mappings: requesting a hint and checking the result is safe on
     // systems whose headers lack MAP_FIXED_NOREPLACE.
 #ifdef __ANDROID__
@@ -121,7 +105,6 @@ void init() {
 #endif
     if(p != PPC_MEM_BASE) { if(p!=MAP_FAILED)munmap(p,0x100000000ull); fatal("cannot reserve guest address space at %p",PPC_MEM_BASE); }
     if(mprotect(PPC_MEM_BASE,0x10000,PROT_NONE))fatal("cannot protect guest null page");
-#endif
     // texture change detection (write_watch.h): after the crash handler, which it chains to
     if (!wwatch::init(PPC_MEM_BASE, 0x100000000ull)) LOG("[mem] write tracking unavailable: textures use sampled change checks");
 }

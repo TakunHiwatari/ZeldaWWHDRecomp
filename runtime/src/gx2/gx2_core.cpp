@@ -7,9 +7,6 @@
 #include "../mods/fast_forward.h"
 #include "../mods/mod_actor_shadow_proof.h"
 #include "../platform/host.h"
-#ifdef __APPLE__
-#include <pthread/qos.h>
-#endif
 #include <condition_variable>
 #include <deque>
 // GX2 core: command execution, display lists, context states, draws, clears,
@@ -1576,12 +1573,7 @@ HLE(gx2, GX2WaitForVsync) {
         // Vulkan renderer's pacing (docs/vulkan.md); the Metal renderer keeps plain sleeping
         if (!render::vulkan()) return false;
         const char* value = getenv("WWHD_VSYNC_PRECISE");
-#ifdef __APPLE__
-        // Avoid the measured macOS sleep overshoot; explicit zero opts out.
-        return !value || atoi(value) != 0;
-#else
         return value && atoi(value) != 0;
-#endif
 #else
         return false;
 #endif

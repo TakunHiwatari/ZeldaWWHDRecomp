@@ -9,18 +9,8 @@
 #include <filesystem>
 #include <system_error>
 
-#if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <bcrypt.h>
-#elif defined(__APPLE__)
-#include <stdlib.h>  // arc4random_buf
-#else
 #include <fcntl.h>
 #include <unistd.h>
-#endif
 
 namespace editor_mcp {
 namespace {
@@ -264,12 +254,6 @@ bool token_matches(const std::string& authorization, const std::string& token) {
 std::string new_token() {
     unsigned char b[32] = {};
     bool ok = false;
-#if defined(_WIN32)
-    ok = BCryptGenRandom(nullptr, b, sizeof b, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
-#elif defined(__APPLE__)
-    arc4random_buf(b, sizeof b);
-    ok = true;
-#else
     const int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     if (fd >= 0) {
         size_t got = 0;
@@ -281,7 +265,6 @@ std::string new_token() {
         close(fd);
         ok = got == sizeof b;
     }
-#endif
     if (!ok) return {};
     static const char* hex = "0123456789abcdef";
     std::string s;

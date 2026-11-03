@@ -5,11 +5,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <zlib.h>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace mem {uint32_t runtime_alloc(uint32_t n,uint32_t align){assert(n==story_actor_textures::kCacheBytes&&align==0x2000);return 0x60100000;}}
 namespace T=story_actor_textures;
@@ -20,11 +16,7 @@ bool verify_texture(const T::Texture&t){return allocation&&t.ftex==texture.ftex&
 bool verify_owner(const T::Binding&b){return owner&&b.actor==A&&b.model==M&&b.pid==12&&b.epoch==3&&b.generation==8&&b.private_begin==P&&b.private_end==0x20009000&&b.resource==R&&b.original_ftex==F;}
 uint32_t call(Cpu*c,uint32_t f,std::initializer_list<uint32_t>a){++calls;c->pc=99;c->r[5]=88;const uint32_t s=*a.begin();if(fault)throw std::runtime_error("native");if(f==0x027E14AC){st32(s+0x20,2048);st32(s+0x3C,badpitch?128:64);st32(s+0x38,256);}else assert(f==0x027E14A4||f==0x027E14C0);return 0;}
 void map(uint32_t p,uint32_t n){
-#ifdef _WIN32
- assert(VirtualAlloc(mem::ptr(p),n,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
  assert(mmap(mem::ptr(p),n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 std::vector<uint8_t> png(uint8_t value=0xA5){
  std::vector<uint8_t> out{137,80,78,71,13,10,26,10};auto be=[](std::vector<uint8_t>&v,uint32_t n){for(int s=24;s>=0;s-=8)v.push_back(uint8_t(n>>s));};

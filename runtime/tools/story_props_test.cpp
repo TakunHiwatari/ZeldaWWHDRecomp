@@ -9,22 +9,14 @@
 #include <map>
 #include <cstring>
 #include <cstdlib>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace {
 constexpr uint32_t Arena=0x20000000,Profile=0x60001000,Actor=Arena+0x2000,Link=Arena+0x10000,Play=Arena+0x18000;
 std::map<uint32_t,void(*)(Cpu*)> hooks;unsigned originals=0,effects=0,claims=0,at=0,tg=0,co=0,lifts=0,deletes=0;bool nested=false,fail_create=false;story_items::PropClaimStatus outcome=story_items::PropClaimStatus::Committed;std::map<uint32_t,bool> markers;std::map<uint32_t,uint32_t> retired;uint32_t heap_charge=0;unsigned heap_reads=0;
 constexpr uint32_t Heap=Arena+0x1C000,Vtable=Arena+0x1D000,Solid=Arena+0x1E000;
 void map(uint32_t a,uint32_t size){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(a),size,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(a),size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 unsigned base_constructs=0;
 void original(Cpu*c,uint32_t f){++originals;const uint32_t a=c->r[3];
@@ -51,11 +43,7 @@ bool prop_broken(PropMarkerHandle h){return markers[h];}
 PropClaimStatus claim_prop_drops(PropMarkerHandle h,const std::string&mod,const std::vector<PropDrop>&drops,bool){assert(mod=="test"&&drops.size()==1&&drops[0].item=="shard"&&drops[0].quantity==2);++claims;if(markers[h])return PropClaimStatus::AlreadyBroken;if(outcome==PropClaimStatus::Committed)markers[h]=true;return outcome;}
 }
 int main(){map(Arena,0x20000);map(0x60000000,0x10000);map(0x101D0000,0x10000);map(0x10180000,0x10000);st32(0x1018CA3C,Heap);st32(Heap+0xC,Vtable);st32(Solid+0xC,Vtable);st32(Vtable+0x74,0xF2000000);st32(Vtable+0x6C,0xF2000004);
-#ifdef _WIN32
-_putenv_s("WWHD_MOD_ACTOR_HEAPS","1");
-#else
 setenv("WWHD_MOD_ACTOR_HEAPS","1",1);
-#endif
 for(unsigned i=0;i<0x30;++i)st8(0x101D2B1C+i,uint8_t(i+1));st32(0x101D2B1C+0x10,0x93C);std::string why;story_props::configure(original,call,Profile,[](uint32_t token,uint32_t pid){retired[token]=pid;});story_notebook::ManifestActor spec;spec.id="pot";spec.actor="pot";spec.broken_flag="broken";spec.drops.push_back({"shard",2});auto bad=spec;bad.scale.y=2;assert(!story_props::declare("test",bad,why));bad=spec;bad.drops[0].item="missing";assert(!story_props::declare("test",bad,why));uint32_t pot=story_props::declare("test",spec,why);spec.actor="barrel";spec.id="barrel";spec.broken_flag="barrel.broken";uint32_t barrel=story_props::declare("test",spec,why);spec.actor="crate";spec.id="crate";spec.broken_flag="crate.broken";uint32_t crate=story_props::declare("test",spec,why);assert(pot==1&&barrel==2&&crate==3);spec.actor="pot";spec.id="textured";spec.broken_flag="textured.broken";spec.texture_token=1;const uint32_t textured=story_props::declare("test",spec,why);assert(textured==4);auto replace=[](uint32_t a,void(*f)(Cpu*)){hooks[a]=f;};auto owner=[](uint32_t){return std::string();};assert(!story_props::install([](uint32_t a){return a==0x0200E240?"foreign":"";},replace)&&hooks.empty());assert(!story_props::install([](uint32_t a){return a==0x023ED0F0?"foreign":"";},replace)&&hooks.empty());assert(story_props::install(owner,replace)&&hooks.size()==11);for(unsigned i=0;i<0x30;++i)if(i!=8&&i!=9)assert(ld8(Profile+i)==ld8(0x101D2B1C+i));assert(ld16(Profile+8)==0x7FFD&&ld32(Profile+0x10)==0x93C);st16(Profile+0x88,0x7FFE);assert(native_actor_profiles::add(0x7FFE,Profile+0x80));Cpu c{};c.r[3]=0x7FFE;hooks.at(0x025E10E0)(&c);assert(c.r[3]==Profile+0x80);c.r[3]=0x1C5;hooks.at(0x025E10E0)(&c);assert(c.r[3]==0xDEAD);
 c={};c.r[3]=story_props::kProfile;c.r[4]=99;c.f[1].ps0=7.5;Cpu allocation_before=c;hooks.at(0x025DD414)(&c);allocation_before.r[3]=Actor;assert(std::memcmp(&allocation_before,&c,sizeof c)==0&&heap_charge==2368);
 setup(Actor,pot,0);setup(Actor+0x1000,barrel,3);setup(Actor+0x2000,crate,15);

@@ -3,9 +3,7 @@
 // Enable with WWHD_TRACE_FUNCS=1; dump with `kill -USR1 <pid>` or at fatal errors.
 #include "platform/host.h"
 #include <signal.h>
-#ifndef _WIN32
 #include <unistd.h>
-#endif
 
 #include <mutex>
 #include <vector>
@@ -122,8 +120,6 @@ __attribute__((constructor)) static void trace_init() {
     if (getenv("WWHD_NAN_PROBE")) g_ppc_trace = 1;
     if (getenv("WWHD_TRACE_FUNCS")) {
         g_ppc_trace = 1;
-#ifndef _WIN32
         signal(SIGUSR1, on_usr1);
-#endif
     }
 }

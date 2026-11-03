@@ -8,9 +8,6 @@
 #include <vector>
 #include <lz4.h>
 #include <zstd.h>
-#ifdef __APPLE__
-#include <compression.h>
-#endif
 namespace ss {
 inline constexpr uint32_t kStreamVersion = 3;
 inline constexpr uint32_t kStreamBlock = 65536;

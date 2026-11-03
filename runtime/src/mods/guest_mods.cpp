@@ -106,11 +106,7 @@
 #include <unordered_map>
 #include <vector>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <dlfcn.h>
-#endif
 
 #include "recomp_table.h"
 #include "runtime.h"
@@ -1170,23 +1166,14 @@ std::string notebook_model(const std::filesystem::path& glb,const std::string& d
 }
 
 bool load_one(const std::string& path, std::string& err,const mods::packages::GuestPackage& pkg,uint32_t base,uint32_t reserved) {
-#ifdef _WIN32
-    void* lib = (void*)LoadLibraryA(path.c_str());
-    auto init = lib ? (WWHDGuestInitV1)(void*)GetProcAddress((HMODULE)lib, WWHD_GUEST_INIT_SYMBOL) : nullptr;
-#else
     void* lib = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     auto init = lib ? (WWHDGuestInitV1)dlsym(lib, WWHD_GUEST_INIT_SYMBOL) : nullptr;
-#endif
     if (!lib) { err = "cannot load the module"; return false; }
     struct LibraryGuard {
         void* handle;
         ~LibraryGuard() {
             if (!handle) return;
-#ifdef _WIN32
-            FreeLibrary((HMODULE)handle);
-#else
             dlclose(handle);
-#endif
         }
     } guard{lib};
     if (!init) { err = "not a guest mod module (no " WWHD_GUEST_INIT_SYMBOL ")"; return false; }

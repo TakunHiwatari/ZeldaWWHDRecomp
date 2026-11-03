@@ -121,9 +121,6 @@ std::vector<uint8_t> scaled(uint32_t w, uint32_t h, size_t stride, const uint8_t
 
 void worker() {
     host::set_thread_name("screenshot");
-#ifdef __APPLE__
-    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);  // background work: the game threads come first
-#endif
     for (;;) {
         Job j;
         {
@@ -204,12 +201,7 @@ std::string dir() {
         if (const char* e = getenv("WWHD_SCREENSHOT_DIR"); e && *e) p = e;
         else if (host::portable()) p = host::portable_user_dir() + "/screenshots";
         else {
-#ifdef __APPLE__
-            // next to the states folder (savestate.cpp state_dir)
-            p = std::string(getenv("HOME") ? getenv("HOME") : ".") + "/Library/Application Support/wwhd/screenshots";
-#else
             p = host::config_dir() + "/screenshots";
-#endif
         }
         return p;
     }();

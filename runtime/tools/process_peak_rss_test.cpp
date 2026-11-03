@@ -20,7 +20,6 @@ int main() {
   assert(!bytes({-1, Unit::Bytes}, value));
   assert(!bytes({INT64_MAX, Unit::KiB}, value));
   assert(bytes({0, Unit::KiB}, value) && value == 0);
-#if !defined(_WIN32)
   Sample before, during, after;
   assert(query(before));
   constexpr size_t size = 32 * 1024 * 1024;
@@ -39,8 +38,4 @@ int main() {
   assert(d >= b && a >= d);
   if (b < size)
     assert(d > b);
-#else
-  Sample unsupported;
-  assert(!query(unsupported));
-#endif
 }

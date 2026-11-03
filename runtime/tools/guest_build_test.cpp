@@ -103,11 +103,7 @@ int main(int argc,char** argv) {
     assert(guestmods::BuildBridge::read((data/"marker.json").string(),"cache","").builder=="$RELEASE/tools/guestmod/build_guest_mod.py");
     assert(guestmods::resolve_path("$RELEASE/tools/installer/setup.py",data,second.string())==(second/"tools"/"installer"/"setup.py").lexically_normal().string());
     // the release folder is the running AppImage's $APPDIR
-#ifdef _WIN32
-    _putenv_s("APPDIR",second.string().c_str());
-#else
     setenv("APPDIR",second.string().c_str(),1);
-#endif
     assert(fs::path(guestmods::release_root())==second);
     assert(fs::path(guestmods::BuildBridge::read((data/"stale.json").string(),"cache").builder)==(second/"tools"/"guestmod"/"build_guest_mod.py").lexically_normal());
     // issue #266: setup's compiler (toolchain/) deleted. Code mods report it in plain words; the Python-only
@@ -121,11 +117,7 @@ int main(int argc,char** argv) {
         {std::ofstream out(rel/"guest-sdk.json");
          out<<R"({"format_version":2,"python":["./python/python3"],"compiler":["./toolchain/zig","cc"],"builder":"./tools/guestmod/build_guest_mod.py","include":"./sdk/include"})";}
         const auto config=(rel/"guest-sdk.json").string();
-#ifdef _WIN32
-        _putenv_s("WWHD_GUEST_BUILD_CONFIG",config.c_str());
-#else
         setenv("WWHD_GUEST_BUILD_CONFIG",config.c_str(),1);
-#endif
         using Missing=guestmods::BuildBridge::Missing;
         assert(guestmods::BuildBridge::read(config,"cache","").missing()==Missing::None);
         assert(guestmods::BuildBridge::installed("cache").compiler[1]=="cc");

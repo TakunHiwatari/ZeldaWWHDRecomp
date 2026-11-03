@@ -25,11 +25,7 @@
 #include <map>
 #include <string>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 using namespace story_notebook;
 namespace nl = story_notebook_layout;
@@ -138,12 +134,8 @@ int g_failures = 0;
 constexpr float kCursorX = 12, kCursorY = 100, kRow0Y = 50, kRow1Y = -30, kStep = kRow0Y - kRow1Y;
 
 void map_panes() {
-#ifdef _WIN32
-    void* p = VirtualAlloc(ppc_ptr(kPanes), kPanesBytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     void* p = mmap(ppc_ptr(kPanes), kPanesBytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
     if (p == MAP_FAILED) p = nullptr;
-#endif
     assert(p == ppc_ptr(kPanes));
     put_f(pane_addr("N_Cursor") + 0x1C, kCursorX);
     put_f(pane_addr("N_Cursor") + 0x20, kCursorY);
@@ -337,11 +329,7 @@ void test_view_selection_and_mode() {
 // ---- the layout's draw ----
 
 void test_configure() {
-#ifdef _WIN32
-    _putenv_s("WWHD_NOTEBOOK_LAYOUT", "");
-#else
     unsetenv("WWHD_NOTEBOOK_LAYOUT");
-#endif
     set_layout_description("/nowhere/notebook_layout.json", "/nowhere/data");
     CHECK(nl::configure());
     CHECK(g.has_client && g.client.layout == "StoryNotebook_00");

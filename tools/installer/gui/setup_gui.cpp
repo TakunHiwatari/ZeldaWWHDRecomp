@@ -2,27 +2,22 @@
 //
 // The release contains no game code, so the first start prepares the game once (choose the dump,
 // keys for a disc image, then extract/translate/compile); later starts launch the built game directly, without a
-// window of their own. Holding Shift while starting (macOS, Windows) or --setup opens the setup
+// window of their own. Holding Shift while starting or --setup opens the setup
 // screens again (repair, update, change the game, import saves).
 //
 // Only a front end. Everything the installation does (keys, extraction, recompiling, compiling,
 // the app, save import) is tools/installer/setup.py, which this program runs as a child process
-// through the release's own launcher ("Install Wind Waker HD.command" or install.sh; they also fetch Python
-// where needed) or, on Windows, directly with the embeddable Python the release ships in tools\python
-// (console_setup_win.cpp), with --gui-protocol: JSON lines on the child's stdout (events) and stdin (requests).
+// through the release's own launcher (install.sh; it also fetches Python where needed), with --gui-protocol: JSON lines on the child's stdout (events) and stdin (requests).
 // See tools/installer/README.md.
 //
 // Keys: a pasted Wii U common key is sent once over the stdin pipe and the buffer is cleared;
 // it is never shown, logged, stored or put on a command line.
 //
-// Options (any other arguments are passed on to setup.py, e.g. --data-dir DIR --app-dir DIR; game options such
+// Options (any other arguments are passed on to setup.py, e.g. --data-dir DIR; game options such
 // as --editor and everything after "--" also go to the game when this program or setup.py starts it, game_args.h):
 //   --automate FILE      scripted run for tests (see run_automation below)
 //   --screenshots DIR    where --automate / --self-test write PNG screenshots
 //   --self-test          start setup.py, wait for its hello, render the welcome screen, exit 0
-//   --console-setup ARGS (Windows, first argument only) the setup in the console window this program was
-//                        started from: run setup.py ARGS with the bundled Python, exit with its exit code
-//                        (tools\Setup in a console window.bat)
 // With SDL_VIDEO_DRIVER=offscreen the window is never shown (software rendering).
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -41,17 +36,8 @@
 
 #include <cerrno>
 
-#ifdef _WIN32
-#include <windows.h>
-
-#include "console_setup_win.h"
-#else
 #include <sys/stat.h>
 #include <unistd.h>
-#endif
-#ifdef __APPLE__
-#include <CoreGraphics/CoreGraphics.h>
-#endif
 
 #include "../../../runtime/src/platform/appimage_notice.h"  // the v0.2.13 .data hint (issue #55)
 #include "game_args.h"
@@ -60,13 +46,7 @@
 #include "imgui_impl_sdlrenderer3.h"
 
 // the release's terminal setup (the fallback), as the player sees it in the release folder
-#if defined(__APPLE__)
-#define SETUP_IN_TERMINAL "tools/Setup in Terminal.command"
-#elif defined(_WIN32)
-#define SETUP_IN_TERMINAL "tools\\Setup in a console window.bat"
-#else
 #define SETUP_IN_TERMINAL "tools/setup-in-terminal.sh"
-#endif
 
 // ---------------------------------------------------------------------------------------------
 // minimal JSON (the protocol's own messages only)
@@ -279,9 +259,6 @@ struct Child {
         SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
         SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
         SDL_SetStringProperty(props, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING, cwd.c_str());
-#ifdef _WIN32
-        SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);  // no console window
-#endif
         proc = SDL_CreateProcessWithProperties(props);
         SDL_DestroyProperties(props);
         return proc != nullptr;
@@ -352,62 +329,33 @@ static bool run_quick(const std::vector<std::string>& args) { return run_code(ar
 // starting the built game
 
 static std::string g_exe, g_game_dir, g_data_dir;  // set when the game is ready to start
-static std::string g_exe_normal_path;                // the normal game (g_exe may be the decomp version)
-static std::string g_exe_normal() { return g_exe_normal_path; }
 static std::vector<std::string> g_game_args;         // game options from this program's command line (game_args.h)
 
-// Replaces this process with the game (macOS, Linux; the Dock keeps showing "Wind Waker HD") or starts
-// it and returns (Windows). The game runs in the data folder (its crash logs go to data/captures).
+// Replaces this process with the game. The game runs in the data folder (its crash logs go to data/captures).
 static bool launch_game() {
     std::string save = g_data_dir + "/save";
     std::vector<std::string> args = {g_exe, "--game", g_game_dir, "--save", save};
     args.insert(args.end(), g_game_args.begin(), g_game_args.end());
-#ifdef _WIN32
-    auto wide = [](const std::string& u) {
-        int n = MultiByteToWideChar(CP_UTF8, 0, u.c_str(), -1, nullptr, 0);
-        std::wstring w(n > 0 ? n - 1 : 0, L'\0');
-        if (n > 1) MultiByteToWideChar(CP_UTF8, 0, u.c_str(), -1, w.data(), n);
-        return w;
-    };
-    std::wstring cmd;
-    for (auto& a : args) cmd += (cmd.empty() ? L"" : L" ") + quote_arg(wide(a));
-    STARTUPINFOW si = {sizeof si};
-    PROCESS_INFORMATION pi = {};
-    std::wstring cwd = wide(g_data_dir);
-    if (!CreateProcessW(wide(g_exe).c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, cwd.c_str(), &si, &pi))
-        return false;
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return true;
-#else
     if (chdir(g_data_dir.c_str()) != 0) return false;
     std::vector<char*> argv;
     for (auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
     argv.push_back(nullptr);
     execv(g_exe.c_str(), argv.data());
     return false;  // only reached when exec failed
-#endif
 }
 
 static bool shift_held() {
-#if defined(__APPLE__)
-    return (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) & kCGEventFlagMaskShift) != 0;
-#elif defined(_WIN32)
-    return (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-#else
     return false;  // Linux: start with --setup (also a menu action of the shortcut)
-#endif
 }
 
 // ---------------------------------------------------------------------------------------------
 // state
 
-enum class Screen { Starting, NeedCLT, Menu, Welcome, Source, Keys, Installing, Error, Save, Done, Fatal };
+enum class Screen { Starting, Menu, Welcome, Source, Keys, Installing, Error, Save, Done, Fatal };
 
 static const char* screen_name(Screen s) {
     switch (s) {
     case Screen::Starting: return "starting";
-    case Screen::NeedCLT: return "clt";
     case Screen::Menu: return "menu";
     case Screen::Welcome: return "welcome";
     case Screen::Source: return "source";
@@ -472,9 +420,6 @@ struct App {
     double free_bytes = 0, source_bytes = 0, toolchain_bytes = 0;
     bool opt_remove_toolchain = false, opt_shortcut = false;
     bool code_mods = false;
-    // the decomp version (tools/installer/decomp_setup.py): offered on macOS in development builds only
-    bool decomp_offered = false, decomp = false, start_decomp = false;
-    std::string decomp_text, decomp_docs, decomp_exe, decomp_error;
     bool prepare_shaders = true;
     bool model_sweep = false;  // "Preparing shaders: models (experimental)": opt-in, off by default
     std::string model_sweep_text;
@@ -504,10 +449,6 @@ struct App {
     std::string dlg_target, dlg_result;
     bool dlg_done = false;
 
-    // CLT (macOS)
-    double clt_next_check = 0;
-    bool clt_install_started = false;
-    std::string clt_problem;  // why the installed tools can't be used (empty: not installed yet)
 
     // automation
     bool self_test = false;
@@ -563,16 +504,10 @@ static const ImVec4 MUTED(0.42f, 0.45f, 0.50f, 1.0f);
 static void load_fonts(float scale) {
     ImGuiIO& io = ImGui::GetIO();
     const char* candidates[] = {
-#if defined(__APPLE__)
-        "/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc", "/Library/Fonts/Arial.ttf",
-#elif defined(_WIN32)
-        "C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf",
-#else
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/google-noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf", "/usr/share/fonts/cantarell/Cantarell-Regular.otf",
-#endif
     };
     (void)scale;
     for (const char* c : candidates) {
@@ -747,9 +682,6 @@ static void copy_log() {
 
 static std::string file_url(const std::string& path) {
     std::string u = "file://";
-#ifdef _WIN32
-    u += "/";
-#endif
     for (unsigned char c : path) {
         if (isalnum(c) || strchr("/-_.~:", c)) u += (char)(c == '\\' ? '/' : c);
         else if (c == '\\') u += '/';
@@ -838,7 +770,6 @@ static void start_install(const std::string& source) {
     A.current = -1;
     std::string f = "\"source\":" + jstr(source);
     f += std::string(",\"code_mods\":") + (A.code_mods ? "true" : "false");
-    if (A.decomp_offered) f += std::string(",\"decomp\":") + (A.decomp ? "true" : "false");
     if (source != "installed") f += ",\"path\":" + jstr(A.source_path);
     f += std::string(",\"skip_shader_prebuild\":") + (A.prepare_shaders ? "false" : "true");
     f += std::string(",\"model_sweep\":") + (A.prepare_shaders && A.model_sweep ? "true" : "false");
@@ -908,11 +839,6 @@ static void handle_reply(const J& ev) {
             A.toolchain_bytes = ev.num("toolchain_bytes");
             A.game_dir = ev.str("game_dir", A.game_dir);
             g_exe = ev.str("exe"), g_game_dir = A.game_dir, g_data_dir = ev.str("data_dir", A.data_dir);
-            g_exe_normal_path = g_exe;
-            A.decomp_exe = ev.str("decomp_exe");
-            A.decomp_error = ev.str("decomp_error");
-            if (A.decomp_exe.empty()) A.start_decomp = false;
-            if (A.start_decomp) g_exe = A.decomp_exe;
             A.installed = true;
             addlog("Setup finished.");
             go(A.save_exists ? Screen::Done : Screen::Save);
@@ -951,10 +877,6 @@ static void handle_event(const J& ev) {
         A.code_mods = ev.boolean("code_mods");
         A.model_sweep = ev.boolean("model_sweep");
         A.model_sweep_text = ev.str("model_sweep_text");
-        A.decomp_offered = ev.boolean("decomp_offered");
-        A.decomp = ev.boolean("decomp");
-        A.decomp_text = ev.str("decomp_text");
-        A.decomp_docs = ev.str("decomp_docs");
         A.game_files = ev.boolean("game_files");
         A.save_exists = ev.boolean("save_exists");
         A.portable = ev.boolean("portable");
@@ -967,11 +889,7 @@ static void handle_event(const J& ev) {
         A.installed_version = A.installed ? inst->str("version") : "";
         if (A.installed) {
             A.result_app = inst->str("app");
-            A.decomp_exe = inst->str("decomp_exe");
-            A.start_decomp = inst->boolean("start_decomp") && !A.decomp_exe.empty();
             g_exe = inst->str("exe"), g_game_dir = inst->str("game_dir"), g_data_dir = A.data_dir;
-            g_exe_normal_path = g_exe;
-            if (A.start_decomp) g_exe = A.decomp_exe;
         }
         go(A.installed ? Screen::Menu : Screen::Welcome);
     } else if (e == "log") {
@@ -1092,80 +1010,7 @@ static void screen_starting() {
     if (!A.log.empty()) log_pane(260);
 }
 
-#ifdef __APPLE__
-static const char* const kCltDir = "/Library/Developer/CommandLineTools";
-
-static int clt_check() {  // 0: usable; otherwise the failing step's exit code (xcode-select: -2 when unset)
-    if (!run_quick({"/usr/bin/xcode-select", "-p"})) return -2;
-    return run_code({"/usr/bin/xcrun", "--find", "clang"});
-}
-
-static void set_developer_dir(const char* dir) {
-    // setup and the game it starts inherit it (SDL keeps its own copy of the environment for child processes)
-    if (dir) setenv("DEVELOPER_DIR", dir, 1), SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "DEVELOPER_DIR", dir, true);
-    else unsetenv("DEVELOPER_DIR"), SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "DEVELOPER_DIR");
-}
-
-// macOS can point to another developer folder than the installed Command Line Tools: a removed Xcode, or one
-// whose license hasn't been accepted (issue #219). The tools themselves work, so use them directly then.
-static bool clt_ok() {
-    int code = clt_check();
-    if (code == 0) return A.clt_problem.clear(), true;
-    SDL_PathInfo info;
-    const bool installed = SDL_GetPathInfo((std::string(kCltDir) + "/usr/bin/clang").c_str(), &info);
-    if (installed && !getenv("DEVELOPER_DIR")) {
-        set_developer_dir(kCltDir);
-        if (clt_check() == 0) return A.clt_problem.clear(), true;
-        set_developer_dir(nullptr);
-    }
-    if (!installed) A.clt_problem.clear();
-    else if (code == 69)
-        A.clt_problem = "The Command Line Tools are installed, but macOS uses Xcode, and Xcode's license hasn't been "
-                        "accepted yet. Open Terminal and run:  sudo xcodebuild -license accept";
-    else
-        A.clt_problem = "The Command Line Tools are installed, but macOS can't use them. Open Terminal and run:  sudo "
-                        "xcode-select --switch /Library/Developer/CommandLineTools";
-    return false;
-}
-#else
-static bool clt_ok() { return true; }  // only macOS builds with Apple's tools
-#endif
-
 static void start_child();
-
-static void screen_clt() {
-    page_header("Apple's Command Line Tools are needed");
-    ImGui::TextWrapped("Setup compiles the game on your Mac with Apple's free Command Line Tools (compiler and "
-                       "Python).%s", A.clt_problem.empty() ? " They are not installed yet." : "");
-    ImGui::Spacing();
-    if (!A.clt_problem.empty()) {
-        ImGui::TextWrapped("%s", A.clt_problem.c_str());
-        ImGui::Spacing();
-        ImGui::TextWrapped("It asks for your Mac password. Setup continues by itself afterwards.");
-    } else if (!A.clt_install_started) {
-        ImGui::TextWrapped("Click the button: Apple's installer opens. Click \"Install\" there and accept the license; it "
-                           "takes a few minutes. Setup continues by itself afterwards.");
-    } else {
-        mark(1);
-        ImGui::TextUnformatted("Waiting for the Command Line Tools installation to finish...");
-    }
-    if (ImGui::GetTime() > A.clt_next_check) {
-        A.clt_next_check = ImGui::GetTime() + 3.0;
-        if (clt_ok()) start_child();
-    }
-    if (!A.clt_problem.empty()) {
-        int b = footer({"Quit", "Check again"}, 1);
-        if (b == 0) A.exit_code = 0;
-        if (b == 1) A.clt_next_check = 0;  // checks on the next frame (it also checks every 3 s by itself)
-        return;
-    }
-    int b = footer({"Quit", A.clt_install_started ? "Open Apple's installer again" : "Install Command Line Tools"}, 1);
-    if (b == 0) A.exit_code = 0;
-    if (b == 1) {
-        run_quick({"/usr/bin/xcode-select", "--install"});
-        A.clt_install_started = true;
-    }
-}
 
 static std::string home_folder() { return A.portable && !A.package.empty() ? A.package : A.data_dir; }
 
@@ -1196,11 +1041,7 @@ static void screen_welcome() {
         ImGui::TextWrapped("a disc image or Cemu archive is extracted into the folder: about 1.7 GB;");
         ImGui::Bullet();
         ImGui::TextWrapped("while preparing, about 1 GB more (removed afterwards)%s.",
-#if defined(_WIN32) || (!defined(__APPLE__))
                            ", plus the compiler download, which you can remove at the end"
-#else
-                           ""
-#endif
         );
         ImGui::Spacing();
         muted("Everything stays in " + home_folder() + " (free: " + format_size(A.free_bytes) +
@@ -1226,25 +1067,7 @@ static void code_mods_choice() {
           "content mods do not need this. The game code gets a small check in every function, which can "
           "cost some performance, and the build takes a bit longer. You can switch this later in "
           "Settings > Mods; that requires another rebuild.");
-    if (A.decomp_offered) {
-        checkbox("Also build the decomp version (experimental)", &A.decomp);
-        muted(A.decomp_text);
-        if (button("About the decomp version (docs/decomp-build.md)")) SDL_OpenURL(A.decomp_docs.c_str());
-    }
     ImGui::Spacing();
-}
-
-// Menu and Done: which version Play starts (only when the decomp version is built)
-static void start_choice() {
-    if (A.decomp_exe.empty()) return;
-    bool v = A.start_decomp;
-    if (checkbox("Start the decomp version instead of the normal game", &v)) {
-        A.start_decomp = v;
-        request("start_decomp", std::string("\"on\":") + (v ? "true" : "false"));
-        g_exe = v ? A.decomp_exe : g_exe_normal();
-    }
-    muted("The decomp version runs the decompiled game functions as compiled source (experimental). Starting "
-          "Wind Waker HD with --decomp starts it once.");
 }
 
 static void screen_menu() {
@@ -1258,7 +1081,6 @@ static void screen_menu() {
         if (button("Update to this release", ImVec2(w, 0), true)) start_install("installed");
         muted("Rebuilds the game with this release. Your game files and saves are kept; no keys needed.");
     }
-    start_choice();
     if (button("Play", ImVec2(w, 0), !update)) A.after = "play";
     if (button("Repair", ImVec2(w, 0))) start_install("installed");
     muted("Rebuilds the game code from the installed game files.");
@@ -1534,26 +1356,13 @@ static void screen_done() {
     if (A.portable) {
         muted("Everything is in " + home_folder() + ".");
         muted("To play, start Wind Waker HD again: it starts the game directly. To repair, update or change the "
-#ifdef __linux__
               "game, start it with --setup (or use the shortcut's Setup action)."
-#else
-              "game, hold Shift while starting it."
-#endif
         );
     } else {
-#ifdef __APPLE__
-        if (!A.result_app.empty()) muted("The game: " + A.result_app + " (also in Launchpad and Spotlight).");
-#elif defined(_WIN32)
-        muted("The game: Start menu and desktop shortcut \"Wind Waker HD\".");
-#else
         muted("The game: your applications menu, or " + A.data_dir + "/play.sh.");
-#endif
         muted("Game files and saves: " + A.data_dir);
     }
     if (!A.save_msg.empty()) muted(A.save_msg);
-    if (!A.decomp_error.empty()) muted("The decomp version could not be built: " + A.decomp_error +
-                                       " (the normal game is ready; details in the setup log)");
-    else if (A.leaving.empty()) start_choice();
     if (!A.leaving.empty()) {
         // the chosen options run now, then the window closes: showing them again (reset, so they look
         // like a new question) would ask after the answer was given
@@ -1567,13 +1376,7 @@ static void screen_done() {
             muted("Keep it for guest mod builds and repairs. Run setup again to restore it if removed.");
         }
         checkbox(
-#if defined(__APPLE__)
-            "Add Wind Waker HD to my Applications folder (a link)",
-#elif defined(_WIN32)
-            "Add Wind Waker HD to the Start menu",
-#else
             "Add Wind Waker HD to my applications menu",
-#endif
             &A.opt_shortcut);
         muted("Off by default: then nothing is written outside this folder.");
     }
@@ -1603,11 +1406,7 @@ static void screen_fatal() {
         muted("This was written to " + A.fatal_log);
     }
     if (!A.log.empty()) log_pane(std::max(60.0f, space_above_footer()));
-#ifdef __APPLE__
-    const char* show = "Show in Finder";
-#else
     const char* show = "Open the folder";
-#endif
     int b = A.fatal_folder.empty() ? footer({"Quit", "Copy log"}) : footer({"Quit", "Copy log", show});
     if (b == 0) A.exit_code = 1;
     if (b == 1) copy_log();
@@ -1620,91 +1419,27 @@ static void screen_fatal() {
 // Where the release folder is, and why it was not found (for the message when it isn't).
 struct PackageSearch {
     std::string pkg;           // the release folder (ends in a separator), empty when not found
-    std::string start;          // the folder the program is in (macOS: the folder containing the original app)
+    std::string start;          // the folder the program is in
     std::string checked;        // start + tools/installer/setup.py, where it belongs
     std::string error;          // why it is not there (strerror)
-    int err = 0;                // errno of that check (0 on Windows)
-    bool translocated = false;  // macOS started a temporary read-only copy of the app
-    bool original_known = true; // ... and said where the original is
+    int err = 0;                // errno of that check
 };
 
-#ifdef __APPLE__
-// A downloaded (quarantined) app opened from Finder runs from a random read-only copy ("App Translocation",
-// /private/var/folders/.../AppTranslocation/<id>/d/Wind Waker HD.app) that contains only the app, not
-// the release folder around it. Security.framework says where the original is.
-//
-// Ask about the bundle itself: SecTranslocateCreateOriginalPathForURL fails for paths that do not exist,
-// and SDL_GetBasePath() is the bundle's Contents/Resources, which the release app does not have (issue #48:
-// v0.2.3 asked about Contents/Resources, got nothing back and stopped with "must stay in the unpacked
-// release folder").
-static bool untranslocate_bundle(const std::string& bundle, std::string& original, bool& known) {
-    original = bundle;
-    known = true;
-    SDL_SharedObject* sec = SDL_LoadObject("/System/Library/Frameworks/Security.framework/Security");
-    SDL_SharedObject* cf = SDL_LoadObject("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation");
-    using CreateURL = const void* (*)(const void*, const unsigned char*, long, unsigned char);
-    using IsTranslocated = unsigned char (*)(const void*, bool*, void**);
-    using Original = const void* (*)(const void*, void**);
-    using GetFS = unsigned char (*)(const void*, unsigned char, unsigned char*, long);
-    using Release = void (*)(const void*);
-    auto create = cf ? (CreateURL)SDL_LoadFunction(cf, "CFURLCreateFromFileSystemRepresentation") : nullptr;
-    auto getfs = cf ? (GetFS)SDL_LoadFunction(cf, "CFURLGetFileSystemRepresentation") : nullptr;
-    auto release = cf ? (Release)SDL_LoadFunction(cf, "CFRelease") : nullptr;
-    auto is_tl = sec ? (IsTranslocated)SDL_LoadFunction(sec, "SecTranslocateIsTranslocatedURL") : nullptr;
-    auto orig_fn = sec ? (Original)SDL_LoadFunction(sec, "SecTranslocateCreateOriginalPathForURL") : nullptr;
-    // without the functions (a future macOS) the path still tells
-    bool translocated = bundle.find("/AppTranslocation/") != std::string::npos;
-    if (create && getfs && release) {
-        const void* url = create(nullptr, (const unsigned char*)bundle.c_str(), (long)bundle.size(), 1);
-        if (url) {
-            bool t = false;
-            if (is_tl && is_tl(url, &t, nullptr)) translocated = t;
-            if (translocated) {
-                known = false;
-                const void* o = orig_fn ? orig_fn(url, nullptr) : nullptr;
-                unsigned char buf[4096];
-                if (o && getfs(o, 1, buf, sizeof buf)) original = (const char*)buf, known = true;
-                if (o) release(o);
-            }
-            release(url);
-        }
-    } else if (translocated) {
-        known = false;
-    }
-    if (translocated) SDL_Log("App Translocation: started from %s, original %s", bundle.c_str(),
-                              known ? original.c_str() : "unknown");
-    return translocated;
-}
-#endif
 
 static PackageSearch find_package() {
     PackageSearch r;
     if (const char* e = SDL_getenv("WWHD_SETUP_PKG")) return r.pkg = e, r;
     std::string base = SDL_GetBasePath() ? SDL_GetBasePath() : "./";
     r.start = base;
-#ifdef __APPLE__
-    // base is <bundle>/Contents/Resources/ (SDL), or the executable's folder outside a bundle
-    size_t app = base.rfind(".app/Contents/");
-    if (app != std::string::npos) {
-        std::string bundle = base.substr(0, app + 4), original;
-        r.translocated = untranslocate_bundle(bundle, original, r.original_known);
-        base = original + base.substr(bundle.size());
-        r.start = original.substr(0, original.find_last_of('/') + 1);  // the folder containing the app
-    }
-#endif
     r.checked = r.start + "tools/installer/setup.py";
     for (int up = 0; up < 5; up++) {
         std::string candidate = base + "tools/installer/setup.py";
         SDL_PathInfo info;
         if (SDL_GetPathInfo(candidate.c_str(), &info)) return r.pkg = base, r;
         if (base == r.start) {  // why it is not next to the app (the place it belongs)
-#ifndef _WIN32
             struct stat sb;
             r.err = stat(candidate.c_str(), &sb) == 0 ? 0 : errno;
             r.error = r.err ? strerror(r.err) : "unreadable";
-#else
-            r.error = SDL_GetError();
-#endif
             if (r.err == EPERM || r.err == EACCES) break;  // not allowed to look: that is the answer
         }
         // go one directory up
@@ -1720,38 +1455,10 @@ static PackageSearch find_package() {
 static void fail_no_package(const PackageSearch& r) {
     std::string folder = r.start;
     if (folder.size() > 1 && (folder.back() == '/' || folder.back() == '\\')) folder.pop_back();
-#ifdef __APPLE__
-    if (r.translocated && !r.original_known) {
-        fail("macOS started Wind Waker HD from a temporary read-only copy (App Translocation, because the downloaded "
-             "folder is still marked as quarantined), and did not say where the original is, so the release folder "
-             "around the app cannot be found.",
-             "In Finder, drag \"Wind Waker HD.app\" out of the unzipped folder (for example onto the Desktop) and back "
-             "into the same folder, then open it again: an app moved with Finder is started where it is. Or, in "
-             "Terminal: xattr -dr com.apple.quarantine followed by the path of the unzipped folder. Keep the app in "
-             "that folder: it needs tools/ and sdk/ next to it.");
-        return;
-    }
-    if (r.err == EPERM || r.err == EACCES) {
-        fail("macOS did not let Wind Waker HD read its release folder " + folder + " (checking " + r.checked + ": " +
-                 r.error + ").",
-             "If you answered \"Don't Allow\" when macOS asked about access to a folder (Downloads, Desktop, "
-             "Documents, an external drive), allow Wind Waker HD in System Settings > Privacy & Security > Files and "
-             "Folders, or move the whole unzipped folder to another place (for example your home folder or a Games "
-             "folder) and open the app from there.",
-             folder);
-        return;
-    }
-    fail("Wind Waker HD could not find its release files: " + r.checked + " is missing (" + r.error + ").",
-         "Keep \"Wind Waker HD.app\" inside the unzipped release folder, next to tools/ and sdk/. If you "
-         "moved only the app (for example into Applications), move it back; to keep the game somewhere else, move "
-         "the whole folder.",
-         folder);
-#else
     fail("Wind Waker HD could not find its release files: " + r.checked + " is missing or unreadable (" + r.error + ").",
          "Keep this program inside the unzipped release folder, next to tools/ and sdk/. To keep the "
          "game somewhere else, move the whole folder; if files are missing, unzip the release again.",
          folder);
-#endif
 }
 
 // The game, saves and settings go into the data folder. In a portable release that is <release>/data
@@ -1774,21 +1481,10 @@ static std::string data_dir_of(const std::string& pkg, const std::vector<std::st
         if (s.rfind("--data-dir=", 0) == 0 && s.size() > strlen("--data-dir=")) return s.substr(strlen("--data-dir="));
     }
     if (pkg_is_portable(pkg)) return pkg + "data";
-#if defined(__APPLE__)
-    const char* home = SDL_getenv("HOME");
-    return std::string(home ? home : ".") + "/Library/Application Support/wwhd";
-#elif defined(_WIN32)
-    // setup.py: os.environ.get("LOCALAPPDATA") or expanduser("~\\AppData\\Local"), then "WWHD"
-    const char* root = SDL_getenv("LOCALAPPDATA");
-    if (root && *root) return std::string(root) + "\\WWHD";
-    const char* profile = SDL_getenv("USERPROFILE");  // what expanduser("~") reads here
-    return std::string(profile ? profile : ".") + "\\AppData\\Local\\WWHD";
-#else
     const char* xdg = SDL_getenv("XDG_DATA_HOME");
     if (xdg && *xdg) return std::string(xdg) + "/wwhd";
     const char* home = SDL_getenv("HOME");
     return std::string(home ? home : ".") + "/.local/share/wwhd";
-#endif
 }
 
 static bool check_writable(const std::string& data) {
@@ -1819,7 +1515,7 @@ static bool check_writable(const std::string& data) {
 }
 
 // the failure goes to a log file too: data/setup-window.log in the release folder, or (no release folder or
-// not writable) ~/Library/Logs (macOS), %TEMP% (Windows), $TMPDIR or /tmp
+// not writable) $TMPDIR or /tmp
 static std::string fatal_log_file() {
     if (!A.pkg.empty()) {
         std::string data = data_dir_of(A.pkg, A.passthru);
@@ -1828,18 +1524,8 @@ static std::string fatal_log_file() {
             if (SDL_IOStream* f = SDL_IOFromFile(p.c_str(), "ab")) return SDL_CloseIO(f), p;
         }
     }
-#if defined(__APPLE__)
-    const char* home = SDL_getenv("HOME");
-    std::string dir = std::string(home ? home : "/tmp") + "/Library/Logs";
-    if (!home || !SDL_CreateDirectory(dir.c_str())) dir = "/tmp";
-    return dir + "/Wind Waker HD setup.log";
-#elif defined(_WIN32)
-    const char* t = SDL_getenv("TEMP");
-    return std::string(t ? t : ".") + "\\Wind Waker HD setup.log";
-#else
     const char* t = SDL_getenv("TMPDIR");
     return std::string(t && *t ? t : "/tmp") + "/wind-waker-hd-setup.log";
-#endif
 }
 
 static void fail(const std::string& what, const std::string& todo, const std::string& folder) {
@@ -1881,22 +1567,7 @@ static std::string package_version() {
 
 static void start_child() {
     std::vector<std::string> args;
-#if defined(__APPLE__)
-    args = {"/bin/bash", A.pkg + "tools/Setup in Terminal.command"};
-#elif defined(_WIN32)
-    // the official embeddable Python shipped in the release (tools\python; no download, no script host)
-    if (!have_bundled_python(A.pkg)) {
-        fail("Setup could not start: " + bundled_python(A.pkg) + " is missing.",
-             "The release is incomplete: unzip it again (the whole zip, keeping its folders) and start Wind Waker "
-             "HD.exe from the unzipped folder.",
-             A.pkg);
-        return;
-    }
-    args = {bundled_python(A.pkg), A.pkg + "tools\\installer\\setup.py"};
-    SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "PYTHONDONTWRITEBYTECODE", "1", true);
-#else
     args = {"/bin/sh", A.pkg + "tools/setup-in-terminal.sh"};
-#endif
     args.push_back("--gui-protocol");
     for (auto& a : A.passthru) args.push_back(a);
     go(Screen::Starting);
@@ -1915,7 +1586,7 @@ static void start_child() {
 // automation (tests): a JSON array of steps, each run when its screen is showing:
 //   {"screen": "keys", "set": {"common_mode": "file", "common_key_file": "..."}, "when_step": "compile",
 //    "idle": true, "shot": "03-keys.png", "click": "Check keys and install"}
-// "set" fields: code_mods (boolean), decomp (boolean), model_sweep (boolean), source (as if chosen in the dialog), disc_key_file, common_key_file, common_mode
+// "set" fields: code_mods (boolean), model_sweep (boolean), source (as if chosen in the dialog), disc_key_file, common_key_file, common_mode
 // (file|paste), save_kind (none|hd|gc|legacy|other), save_path, open_details (true). Screenshots are PNG files
 // of the window. The run ends (exit 0) after the last step, or with exit 2 on a 45-minute timeout.
 
@@ -1953,7 +1624,6 @@ static void automation_frame() {
                 set_save_kind(v == "hd" ? 1 : v == "gc" ? 2 : v == "legacy" ? 3 : v == "other" ? 4 : 0);
             else if (k == "save_path") set_save_path(v);
             else if (k == "code_mods") A.code_mods = kv.second.t == J::Bool && kv.second.b;
-            else if (k == "decomp") A.decomp = kv.second.t == J::Bool && kv.second.b;
             else if (k == "model_sweep") A.model_sweep = kv.second.t == J::Bool && kv.second.b;
             else if (k == "open_details") details_open = true;
         }
@@ -1988,23 +1658,18 @@ static void save_shot(SDL_Renderer* r, const std::string& name) {
 }
 
 // The game in this folder is built for this release and its game files are there: start it directly.
-// The decomp version (setup's option, development builds) when chosen in setup or asked for with --decomp.
-static bool game_ready(const std::string& pkg, const std::vector<std::string>& passthru, bool want_decomp) {
+static bool game_ready(const std::string& pkg, const std::vector<std::string>& passthru) {
     SDL_PathInfo info;
     std::string data = data_dir_of(pkg, passthru);
     J st, man;
     if (!parse_json(read_file(data + "/install.json"), st) || !parse_json(read_file(pkg + "sdk/manifest.json"), man))
         return false;
     if (st.str("version") != man.str("version") || st.boolean("placeholder_code")) return false;
-    if (!st.str("app").empty()) return false;  // macOS non-portable: started with `open <app>` (setup.py launch)
     auto resolve = [&](std::string p) {  // install.json keeps paths inside data/ relative to it
         bool abs = !p.empty() && (p[0] == '/' || p[0] == '\\' || (p.size() > 1 && p[1] == ':'));
         return p.empty() || abs ? p : data + "/" + p;
     };
     std::string exe = resolve(st.str("exe")), game = resolve(st.str("game_dir"));
-    std::string dexe = resolve(st.str("decomp_exe"));
-    if ((want_decomp || st.boolean("start_decomp")) && !dexe.empty() && SDL_GetPathInfo(dexe.c_str(), &info)) exe = dexe;
-    else if (want_decomp) SDL_Log("--decomp: the decomp version is not built (setup option, development builds)");
     if (exe.empty() || game.empty() || !SDL_GetPathInfo(exe.c_str(), &info) ||
         !SDL_GetPathInfo((game + "/code/cking.rpx").c_str(), &info))
         return false;
@@ -2014,30 +1679,18 @@ static bool game_ready(const std::string& pkg, const std::vector<std::string>& p
 
 // after the hello checks (and the .data notice, when there is one): start setup.py
 static void begin_setup() {
-#ifdef __APPLE__
-    if (!clt_ok()) go(Screen::NeedCLT);
-    else start_child();
-#else
     start_child();
-#endif
 }
 
 int main(int argc, char** argv) {
-#ifdef _WIN32
-    if (argc > 1 && !strcmp(argv[1], "--console-setup")) {
-        return console_setup(find_package().pkg, std::vector<std::string>(argv + 2, argv + argc));
-    }
-#endif
     std::string automate;
-    bool want_setup = false, want_decomp = false;
+    bool want_setup = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--automate" && i + 1 < argc) automate = argv[++i];
         else if (a == "--screenshots" && i + 1 < argc) A.shots_dir = argv[++i];
         else if (a == "--self-test") A.self_test = true;
         else if (a == "--setup") want_setup = true;
-        else if (a == "--decomp") want_decomp = true;  // start the decomp version (setup.py's --decomp builds it)
-        else if (a.rfind("-psn_", 0) == 0) continue;  // macOS Finder's process serial number
         else if (a == "--") {  // the rest is for the game, as it is
             A.passthru.insert(A.passthru.end(), argv + i, argv + argc);
             break;
@@ -2064,7 +1717,7 @@ int main(int argc, char** argv) {
     // prepared already: start the game right away, no window of our own (Shift / --setup: the setup)
     if (!want_setup && automate.empty() && !A.self_test && !shift_held()) {
         std::string pkg = find_package().pkg;
-        if (!pkg.empty() && game_ready(pkg, A.passthru, want_decomp) && launch_game()) return 0;
+        if (!pkg.empty() && game_ready(pkg, A.passthru) && launch_game()) return 0;
     }
 
     SDL_SetHint(SDL_HINT_APP_NAME, "Wind Waker HD");
@@ -2083,7 +1736,7 @@ int main(int argc, char** argv) {
         SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, (int)(640 * scale));
         SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER,
                               SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
-        // offscreen (tests): no OpenGL default on macOS; the software renderer needs no context
+        // offscreen (tests): the software renderer needs no context
         if (offscreen) SDL_SetBooleanProperty(wp, SDL_PROP_WINDOW_CREATE_EXTERNAL_GRAPHICS_CONTEXT_BOOLEAN, true);
         g_window = SDL_CreateWindowWithProperties(wp);
         SDL_DestroyProperties(wp);
@@ -2117,8 +1770,6 @@ int main(int argc, char** argv) {
     if (!A.pkg.empty()) {
         A.version = package_version();
         if (!A.version.empty()) SDL_SetWindowTitle(g_window, ("Wind Waker HD " + A.version).c_str());
-        if (found.translocated)
-            addlog("macOS started a temporary copy of the app (App Translocation); the release folder is " + A.pkg);
     }
     if (A.pkg.empty()) {
         fail_no_package(found);
@@ -2141,7 +1792,7 @@ int main(int argc, char** argv) {
     while (A.exit_code < 0) {
         SDL_Event ev;
         bool idle = A.script.t != J::Arr && !A.self_test && A.screen != Screen::Installing && A.screen != Screen::Starting &&
-                    !busy() && A.screen != Screen::NeedCLT;
+                    !busy();
         if (idle) SDL_WaitEventTimeout(nullptr, 100);
         while (SDL_PollEvent(&ev)) {
             ImGui_ImplSDL3_ProcessEvent(&ev);
@@ -2170,7 +1821,6 @@ int main(int argc, char** argv) {
                          ImGuiWindowFlags_NoBringToFrontOnFocus);
         switch (A.screen) {
         case Screen::Starting: screen_starting(); break;
-        case Screen::NeedCLT: screen_clt(); break;
         case Screen::Menu: screen_menu(); break;
         case Screen::Welcome: screen_welcome(); break;
         case Screen::Source: screen_source(); break;
@@ -2236,7 +1886,7 @@ int main(int argc, char** argv) {
                             A.platform.c_str(), screen_name(A.screen));
                     A.exit_code = 0;
                 }
-            } else if (A.screen == Screen::Fatal || A.screen == Screen::NeedCLT ||
+            } else if (A.screen == Screen::Fatal ||
                        SDL_GetTicks() / 1000.0 > self_test_deadline) {
                 SDL_Log("self-test failed at the %s screen: %s", screen_name(A.screen), A.fatal.c_str());
                 if (!A.fatal_hint.empty()) SDL_Log("  what to do: %s", A.fatal_hint.c_str());

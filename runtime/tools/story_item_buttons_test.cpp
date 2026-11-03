@@ -19,11 +19,7 @@
 #include <fstream>
 #include <string>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 using namespace story_item_buttons;
 
@@ -44,11 +40,7 @@ constexpr uint32_t kPlaySelect = 0x1046F0B0 + 0x5BBB;  // g_dComIfG_gameInfo.pla
 constexpr uint32_t kSaveSelect = kSave + 0x29;          // the save's button keys
 
 void* map(uint32_t at, uint32_t size) {
-#ifdef _WIN32
-    return VirtualAlloc(mem::ptr(at), size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     return mmap(mem::ptr(at), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-#endif
 }
 
 std::vector<std::string> calls;

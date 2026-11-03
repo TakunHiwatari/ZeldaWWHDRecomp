@@ -5,11 +5,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstring>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 void log_msg(const char*, ...) {}
 namespace gx2 {
@@ -69,11 +65,7 @@ static void draw(unsigned group) {
 static bool close(float a,float b) { return std::abs(a-b)<0.00001f; }
 int main() {
     void* address=mem::ptr(base);
-#ifdef _WIN32
-    assert(VirtualAlloc(address,0x10000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE)==address);
-#else
     assert(mmap(address,0x10000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)==address);
-#endif
     std::strcpy((char*)mem::ptr(pane+0x80),"L_Arrow_00");
     stf32(root+0x48,1);stf32(root+0x5c,1);
     st32(pane+0x0c,root);st32(pane+0x14,pane+0x14);

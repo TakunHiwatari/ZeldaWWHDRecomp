@@ -313,7 +313,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_wwhdrecomp_wwhd_MemoryPressure_native
     memory_trim::request(level >= memory_trim::kFull ? memory_trim::kFull : memory_trim::kLight, source);
 }
 
-#elif defined(WWHD_REDOTOS) && defined(__linux__)
+#elif defined(WWHD_REDOTOS)
 // RedotOS (platform/redotos.h): the AYN Thor's SM8550 has one Cortex-X3 (cpu 7, 2.96 GHz), four
 // Cortex-A715/A710 (cpus 3-6, 2.8 GHz) and three Cortex-A510 (cpus 0-2). Its kernel runs the ondemand
 // governor, not schedutil, so the scheduler's energy model never moves a busy thread to the X3: the

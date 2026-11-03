@@ -10,17 +10,6 @@
 namespace gx2 { void shutdown_vulkan_caches(); }
 namespace gfxvk { void sky_clouds_begin(const uint32_t* regs, uint32_t seq); }  // clouds.cpp
 
-#if defined(__APPLE__) && !defined(WWHD_SDL_HOST)
-// AppKit host (gfx/display.mm): windows exist, each view gets a CAMetalLayer for a Vulkan surface
-namespace gfx {
-void display_create_windows();
-void display_attach_vulkan(void** tvLayer, void** drcLayer);
-void display_detach();
-void display_start_input();
-void display_vulkan_started();
-void run_appkit_loop();
-}  // namespace gfx
-#endif
 
 namespace render {
 const Backend& vulkan_backend() {
@@ -28,25 +17,8 @@ const Backend& vulkan_backend() {
         Backend b{};
         b.api = Api::Vulkan;
         b.sky_clouds_begin = gfxvk::sky_clouds_begin;
-#if defined(__APPLE__) && !defined(WWHD_SDL_HOST)
-        b.init = [] {
-            gfx::display_create_windows();
-            void *tv = nullptr, *drc = nullptr;
-            gfx::display_attach_vulkan(&tv, &drc);
-            try {
-                gfxvk::init_appkit(tv, drc);
-            } catch (...) {
-                gfx::display_detach();  // the fallback renderer attaches fresh layers
-                throw;
-            }
-            gfx::display_vulkan_started();
-            gfx::display_start_input();
-        };
-        b.run_main_loop = gfx::run_appkit_loop;
-#else
         b.init = gfxvk::init;
         b.run_main_loop = gfxvk::run_main_loop;
-#endif
         b.draw = gfxvk::draw_stereo;
         b.clear_color = [](const uint32_t* r, uint32_t cb, const float* c) { gfxvk::stereo_pair([&] { gfxvk::clear_color(r, cb, c); }); };
         b.clear_depth_stencil = [](const uint32_t* r, uint32_t db, float d, uint32_t s, uint32_t f) { gfxvk::stereo_pair([&] { gfxvk::clear_depth_stencil(r, db, d, s, f); }); };

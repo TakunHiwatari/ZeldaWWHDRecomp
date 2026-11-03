@@ -7,11 +7,7 @@
 #include <cstring>
 #include <cstdio>
 #include <limits>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 void log_msg(const char*, ...) {}
 namespace gx2 {
@@ -44,11 +40,7 @@ static bool close_enough(double a,double b) { return std::abs(a-b)<.0001; }
 int main() {
     for(uint32_t base:{0x101E0000u,0x10460000u}) {
         void* address=mem::ptr(base);
-#ifdef _WIN32
-        assert(VirtualAlloc(address,0x20000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE)==address);
-#else
         assert(mmap(address,0x20000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)==address);
-#endif
     }
     const uint32_t play=0x1046F0B0;
     std::strcpy((char*)mem::ptr(play+0x5134),"sea");

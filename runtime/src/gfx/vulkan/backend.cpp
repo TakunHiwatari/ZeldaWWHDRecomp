@@ -20,9 +20,6 @@
 #else
 #define WWHD_CREATE_WINDOW_SURFACE drivers::create_surface
 #endif
-#if defined(__APPLE__) && !defined(WWHD_SDL_HOST)
-#define VK_USE_PLATFORM_METAL_EXT  // VK_EXT_metal_surface: AppKit views' CAMetalLayers
-#endif
 #include "../../exception_report.h"
 #include "platform/present_observer.h"
 #ifdef __ANDROID__
@@ -114,22 +111,13 @@
 #include <filesystem>
 #include <future>
 #include <mutex>
-#ifdef __APPLE__
-#include <dlfcn.h>
-#include <mach-o/dyld.h>
-#include <mach/mach.h>
-#endif
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
-#ifndef _WIN32
 #include <time.h>
-#endif
-#if defined(__linux__)
 #include <unistd.h>
-#endif
 #include <unordered_set>
 #include <vulkan/vulkan_beta.h>
 
@@ -147,13 +135,6 @@ uint64_t memory_log_interval() {
   return interval;
 }
 uint64_t resident_bytes() {
-#if defined(__APPLE__)
-  mach_task_basic_info_data_t info{};
-  mach_msg_type_number_t count=MACH_TASK_BASIC_INFO_COUNT;
-  if (task_info(mach_task_self(),MACH_TASK_BASIC_INFO,
-                reinterpret_cast<task_info_t>(&info),&count)==KERN_SUCCESS)
-    return info.resident_size;
-#elif defined(__linux__)
   if (FILE* file=std::fopen("/proc/self/statm","r")) {
     unsigned long long total=0,resident=0;
     const bool ok=std::fscanf(file,"%llu %llu",&total,&resident)==2;
@@ -161,7 +142,6 @@ uint64_t resident_bytes() {
     const long page=sysconf(_SC_PAGESIZE);
     if (ok && page>0) return resident*uint64_t(page);
   }
-#endif
   return 0; // unavailable, not a peak-RSS measurement
 }
 }
@@ -1686,11 +1666,7 @@ static bool async_present();
 // The HDR choice itself stays explicit.
 static bool display_hdr_enabled(SDL_Window* window) {
   const bool sdl=SDL_GetBooleanProperty(SDL_GetWindowProperties(window),SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN,false);
-#ifdef _WIN32
-  return sdl;
-#else
   return sdl||hdr::formatSupported.load();
-#endif
 }
 #endif
 static void make_swapchain(Screen &s) {
@@ -2505,9 +2481,7 @@ static void plan_gpu_start() {
   hostui::get(gpu_guard::kFailedKey, in.failed);
   if (const char* e = getenv(gpu_guard::kRelaunchEnv)) {
     in.relaunchFailed = e;
-#ifndef _WIN32
     unsetenv(gpu_guard::kRelaunchEnv);  // this relaunch only: a later restart may try the GPU again
-#endif
   }
   if (device_from_env()) in.saved.clear();  // WWHD_VK_DEVICE chooses; the guard watches the setting only
   gpuStartPlan = gpu_guard::plan_start(in);
@@ -2551,7 +2525,6 @@ static void fall_back_to_automatic_gpu(const std::string& why) {
     save_device_setting();
     hostui::set(gpu_guard::kFailedKey, identity);
     hostui::set(gpu_guard::kStartingKey, "");
-#ifndef _WIN32
     if (render::can_restart()) {
       // also kept for the relaunch, in case the settings file could not be written
       setenv(gpu_guard::kRelaunchEnv, identity.c_str(), 1);
@@ -2559,7 +2532,6 @@ static void fall_back_to_automatic_gpu(const std::string& why) {
       render::restart();  // returns only when it failed
       unsetenv(gpu_guard::kRelaunchEnv);
     }
-#endif
     // no restart here (Windows): end; the next start uses the automatic choice and says so
     LOG("[vulkan] the game ends; the next start uses the automatic GPU choice");
 #ifdef WWHD_SDL_HOST
@@ -3981,14 +3953,12 @@ void swap() {
     static Renderer::CpuPreparationStats previousPreparation;
     static SparseHashStats previousSparse;
     static gx2::ShaderKeyDirtyStats previousShaderDirty;
-#ifndef _WIN32
     auto threadCpuNs = []() -> uint64_t {
       timespec time{};
       if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)) return 0;
       return uint64_t(time.tv_sec) * 1000000000ull + uint64_t(time.tv_nsec);
     };
     static uint64_t previousThreadCpu = threadCpuNs();
-#endif
     auto now=std::chrono::steady_clock::now();
     if (havePreviousSwap && intervalCount < swapIntervals.size()) {
       double ms = std::chrono::duration<double, std::milli>(now-previousSwap).count();
@@ -3998,13 +3968,11 @@ void swap() {
     previousSwap=now;havePreviousSwap=true;
     if (R.frame-frame>=120) {
       double seconds=std::chrono::duration<double>(now-start).count();
-#ifndef _WIN32
       const uint64_t currentThreadCpu = threadCpuNs();
       if (previousThreadCpu && currentThreadCpu >= previousThreadCpu)
         LOG("[vulkan thread CPU] %.3f ms/frame (excludes sleeping and GPU waits)",
             double(currentThreadCpu - previousThreadCpu) / 1e6 / (R.frame - frame));
       previousThreadCpu = currentThreadCpu;
-#endif
       LOG("[vulkan perf] frame %llu %.2f fps, %.1f draws/frame, %.2f MiB uploads/frame, %llu new upload blocks, %.1f passes/frame",
           (unsigned long long)R.frame,(R.frame-frame)/seconds,
           double(R.drawCount-draws)/(R.frame-frame),double(R.uploadBytes-bytes)/(R.frame-frame)/(1<<20),
@@ -4260,11 +4228,7 @@ static std::string version_text(uint32_t v) {
          std::to_string(VK_API_VERSION_PATCH(v));
 }
 // driverVersion: vendor-specific packing, decoded as vulkaninfo does (report_header.cpp)
-#ifdef _WIN32
-static constexpr bool kWindows = true;
-#else
 static constexpr bool kWindows = false;
-#endif
 static std::string driver_version_text(const VkPhysicalDeviceProperties &p) {
   return reporthdr::driver_version(p.vendorID, p.driverVersion, kWindows);
 }
@@ -4297,25 +4261,13 @@ static RenderingChoice rendering_path(VkPhysicalDevice device, const VkPhysicalD
     vkGetPhysicalDeviceFeatures2(device, &features);
     caps.khr = dynamic.dynamicRendering;
   }
-#ifdef _WIN32
-  constexpr bool windows = true;
-#else
   constexpr bool windows = false;
-#endif
   return choose_rendering_path(caps, properties.vendorID, properties.driverVersion, windows,
                                getenv("WWHD_VK_FORCE_RENDERPASS"));
 }
 static const char kUpdateDriver[] =
-#ifdef _WIN32
-    "Install the newest graphics driver for this GPU (from the AMD, Intel or NVIDIA website, or through "
-    "Windows Update) and start the game again. "
-#elif defined(__APPLE__)
-    "Vulkan on a Mac needs MoltenVK and the Vulkan loader (the release ships both next to the game; "
-    "source builds: brew install vulkan-loader molten-vk). "
-#else
     "Install the newest graphics driver for this GPU (on Linux: an up-to-date Mesa, or the vendor's "
     "driver) and start the game again. "
-#endif
     "If no newer driver exists, this GPU cannot run the game's Vulkan renderer.";
 // The Vulkan layers the loader offers, once in the log (so also in a crash log's last lines).
 // Overlays install implicit layers that load into every Vulkan program (Steam, Discord, RivaTuner,
@@ -4365,15 +4317,6 @@ static void init_device(std::vector<const char *> extensions,
   plan_gpu_start();  // a chosen GPU that could not show the picture last time (gpu_start_guard.h)
 #endif
   reset_pipeline_lookup_cache();
-#ifdef __APPLE__
-  // This draw-heavy workload is faster with direct Metal resource bindings.
-  // Respect an explicit MoltenVK override for devices/scenes needing larger
-  // argument-buffer resource limits. Set before the loader loads the driver.
-  setenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 0);
-  // Immediate encoding overlaps recording with submitted GPU work. Every
-  // recording entrypoint has a host autorelease pool; explicit overrides win.
-  setenv("MVK_CONFIG_PREFILL_METAL_COMMAND_BUFFERS", "3", 0);
-#endif
   uint32_t n;
   uint32_t loaderVersion = VK_API_VERSION_1_0;
   if (vkEnumerateInstanceVersion)
@@ -4637,11 +4580,7 @@ static void init_device(std::vector<const char *> extensions,
     const char* nativeOption = std::getenv("WWHD_R5_NATIVE_PRESENT");
     const bool nativeRequested = nativeOption && !std::strcmp(nativeOption, "1");
     if (nativeRequested) {
-#ifdef __APPLE__
-      constexpr bool appleHost = true;
-#else
       constexpr bool appleHost = false;
-#endif
       nativeWorkerPresentation = worker_present_policy::resolve(
           true, R.properties.apiVersion,
           has_extension(des, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME),
@@ -5082,9 +5021,7 @@ SDL_Window* ensure_gamepad_window(bool create) {
   if (!create || !gamepad_window_available()) return nullptr;
   requested = SDL_CreateWindow("GamePad — Vulkan", 854, 480,
       SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN
-#ifdef __linux__
       | SDL_WINDOW_HIGH_PIXEL_DENSITY
-#endif
   );
   if (!requested) exception_report::raise(SDL_GetError());
   if (!WWHD_CREATE_WINDOW_SURFACE(requested, R.instance, nullptr, &pendingGamepadSurface))
@@ -5112,7 +5049,7 @@ void init() {
   // hidden test runs: no Dock icon, no activation (the app never takes the focus from the user)
   if (hidden_windows())
     SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
-#if defined(WWHD_HDR_OUTPUT) && !defined(_WIN32)
+#if defined(WWHD_HDR_OUTPUT)
   // SDL prefers XWayland on compositors without wp_fifo_v1 (sway), and X11 Vulkan surfaces have
   // no HDR colour spaces there. A saved HDR choice asks for Wayland (hdr::wayland_for_hdr).
   const bool waylandForHdr = hdr::wayland_for_hdr(getenv("SDL_VIDEO_DRIVER") != nullptr,
@@ -5125,7 +5062,7 @@ void init() {
 #endif
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO))
     exception_report::raise(SDL_GetError());
-#if defined(WWHD_HDR_OUTPUT) && !defined(_WIN32)
+#if defined(WWHD_HDR_OUTPUT)
   {
     const char* driver = SDL_GetCurrentVideoDriver();
     hdr::waylandAfterRestart = waylandForHdr && driver && !strcmp(driver, "x11");
@@ -5136,9 +5073,6 @@ void init() {
   // windows below use the same one
   if (!SDL_Vulkan_LoadLibrary(nullptr))
     exception_report::raise(std::string("Vulkan is not installed on this computer: the Vulkan runtime "
-#ifdef _WIN32
-                                         "(vulkan-1.dll) "
-#endif
                                          "could not be loaded (") + SDL_GetError() + ").\n\n" + kUpdateDriver);
   auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
 #ifdef __ANDROID__
@@ -5155,9 +5089,7 @@ void init() {
   // screen's real pixel size instead of the logical size the compositor then stretches (blurry). The
   // swapchain and the overlay already use the window's size in pixels and its pixel density.
   const SDL_WindowFlags windowFlags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE |
-#if defined(__linux__)
                                       SDL_WINDOW_HIGH_PIXEL_DENSITY |
-#endif
                                       (hidden_windows() ? SDL_WINDOW_HIDDEN : 0);
 #endif
   // RedotOS (platform/redotos.h): the TV window is made hidden and shown once its full screen is
@@ -5630,11 +5562,7 @@ static bool gamepad_touch(const SDL_Event& event) {
 // current mode (the GamePad window, or the picture-in-picture overlay; auto mode: keep it up)
 static bool drc_key(const SDL_Event& event) {
   if (event.type != SDL_EVENT_KEY_DOWN || event.key.repeat || event.key.scancode != SDL_SCANCODE_G) return false;
-#ifdef __APPLE__
-  const SDL_Keymod want = SDL_KMOD_GUI;
-#else
   const SDL_Keymod want = SDL_KMOD_CTRL;
-#endif
   if (!(event.key.mod & want) || (event.key.mod & (SDL_KMOD_ALT | SDL_KMOD_SHIFT))) return false;
   ::hostui::toggle_drc();
   return true;
@@ -5874,72 +5802,4 @@ void run_main_loop() {
 }
 #endif  // WWHD_SDL_HOST
 
-#if defined(__APPLE__) && !defined(WWHD_SDL_HOST)
-// AppKit host: the TV / GamePad windows of gfx/display.mm, shared with the Metal renderer. Each view
-// has a CAMetalLayer; Vulkan presents to it through VK_EXT_metal_surface (MoltenVK).
-static const char *image_loaded(const char *part) {
-  for (uint32_t i = 0, n = _dyld_image_count(); i < n; i++)
-    if (const char *name = _dyld_get_image_name(i))
-      if (strstr(name, part))
-        return name;
-  return nullptr;
-}
-// The macOS release ships the Vulkan loader and MoltenVK next to the game (tools/release/macos_vulkan.py;
-// the game's rpath is its own folder, so that loader is the one dyld loads). Point the loader at the
-// MoltenVK beside it unless the player chose drivers (VK_DRIVER_FILES / VK_ICD_FILENAMES); source
-// builds without that file keep the loader's own search (Homebrew's MoltenVK).
-static void use_bundled_driver() {
-  for (const char *var : {"VK_DRIVER_FILES", "VK_ICD_FILENAMES"})
-    if (const char *v = getenv(var); v && *v) {
-      LOG("[vulkan] drivers from %s: %s", var, v);
-      return;
-    }
-  std::string icd = host::exe_dir() + "/MoltenVK_icd.json";
-  if (host::exe_dir().empty() || access(icd.c_str(), R_OK) != 0)
-    return;
-  setenv("VK_DRIVER_FILES", icd.c_str(), 1);
-  LOG("[vulkan] driver: bundled MoltenVK (%s)", icd.c_str());
-}
-void init_appkit(void *tvLayer, void *drcLayer) {
-  if (const char *e = getenv("WWHD_VK_FORCE_INIT_FAIL"); e && *e && strcmp(e, "0"))
-    exception_report::raise("Vulkan start-up failure forced for testing (WWHD_VK_FORCE_INIT_FAIL)");
-  // weak imports (CMakeLists.txt): a Mac without them still starts the game with Metal
-  const char *loader = image_loaded("/libvulkan");
-  if (!loader)
-    exception_report::raise("The Vulkan loader (libvulkan) is missing. The release ships it next to the game "
-                             "(libvulkan.1.dylib): run the setup again to repair it. Source builds: "
-                             "brew install vulkan-loader molten-vk");
-  LOG("[vulkan] loader: %s", loader);
-#ifdef WWHD_GLSLANG_WEAK
-  if (!image_loaded("/libglslang"))
-    exception_report::raise("glslang (shader compiler for Vulkan) is not installed. "
-                             "Install it with: brew install glslang");
-#endif
-  use_bundled_driver();
-  load_global_functions(reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(RTLD_DEFAULT, "vkGetInstanceProcAddr")));
-  if (!tvLayer)
-    exception_report::raise("no TV window layer");
-  R.tv.window = tvLayer;
-  R.drc.window = drcLayer;
-  init_device({VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_METAL_SURFACE_EXTENSION_NAME}, [&] {
-    auto create = (PFN_vkCreateMetalSurfaceEXT)vkGetInstanceProcAddr(R.instance, "vkCreateMetalSurfaceEXT");
-    if (!create)
-      exception_report::raise("vkCreateMetalSurfaceEXT unavailable");
-    for (Screen *s : {&R.tv, &R.drc}) {
-      if (!s->window)
-        continue;
-      VkMetalSurfaceCreateInfoEXT ci{VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT};
-      ci.pLayer = static_cast<const CAMetalLayer *>(s->window);
-      vk_check(create(R.instance, &ci, nullptr, &s->surface), "create Metal surface");
-    }
-  });
-  LOG("[vulkan] presenting to the AppKit windows through VK_EXT_metal_surface");
-  load_saved_stereo_hdr();  // as the SDL host's hostui::load_saved_options
-}
-void screen_changed(int screen, bool visible) {
-  Screen &s = screen ? R.drc : R.tv;
-  s.visible = visible;
-  s.resize = true;  // drawable size or backing scale may have changed
-}
-#endif
 } // namespace gfxvk

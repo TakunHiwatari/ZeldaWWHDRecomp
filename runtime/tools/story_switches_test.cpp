@@ -7,22 +7,14 @@
 #include <cstring>
 #include <map>
 #include <array>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace {
 constexpr uint32_t Arena=0x20000000,Switch=Arena+0x1000,Second=Arena+0x2000,Door=Arena+0x3000,Retail=Arena+0x4000,Third=Arena+0x5000,Bg=Arena+0x8000;
 std::map<uint32_t,void(*)(Cpu*)> hooks;std::map<uint32_t,bool> flags;std::map<uint32_t,uint32_t> retired;
 unsigned native_calls=0,commits=0,orders=0,draws=0,rides=0,deletes=0,moves=0,sounds=0;bool fail_write=false,invalid_geometry=false;unsigned copies=0;std::array<uint8_t,96> immutable_source{};
 void map(uint32_t a,uint32_t n){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(a),n,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(a),n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 void original(Cpu*c,uint32_t f){++native_calls;const uint32_t a=c->r[3];
  if(f==0x023975B0){const uint32_t slot=(a-Switch)/0x1000,bg=Bg+slot*0x100,current=Arena+0xA000+slot*0x1000,previous=current+0x200,source=current+0x400,dzb=current+0x600;

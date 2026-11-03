@@ -1,15 +1,9 @@
 // Wind Waker HD recompiled: entry point.
-#ifndef _WIN32
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#else
-#include <fcntl.h>
-#include <io.h>
-#include <sys/stat.h>
-#endif
 #include <ctime>
 #include <mutex>
 #include <csignal>
@@ -21,9 +15,6 @@
 #include "platform/appimage_notice.h"
 #include "platform/start_folder.h"
 #include "savestate.h"
-#ifdef _WIN32
-#include <timeapi.h>
-#endif
 
 #include <cstring>
 #include <string>
@@ -45,9 +36,6 @@
 #include "report_header.h"
 #include "crash_addr.h"
 #include "build_info.h"
-#ifdef WWHD_DECOMP
-#include "decomp/decomp.h"
-#endif
 #include "crashrec.h"
 #include "crash_context.h"
 #include "crash_memory.h"
@@ -76,15 +64,11 @@ namespace gfxvk { int android_display_smoke_test(); }
 namespace gx2 { void shutdown_vulkan_caches(); }
 #endif
 #endif
-#ifdef WWHD_HAS_METAL
-int gfx_headstart_warm();  // gfx/shader_headstart.mm
-#endif
 
 void mem_setup_heaps(uint32_t data_end);
 void trace_dump(FILE* f, unsigned last);
 void mem_init_data_imports(uint32_t alloc_slot, uint32_t alloc_ex_slot, uint32_t free_slot);
 
-#ifndef _WIN32
 // Memory crashes (SIGSEGV/SIGBUS/...): the report goes to the terminal and to
 // captures/crash-<time>.log (registers, guest return chain, host backtrace, crash recovery's
 // automatic state, the last log lines). Only write() and preformatted text after the crash.
@@ -192,63 +176,6 @@ static void install_crash_handler() {
     crash_addr::prime();
 }
 
-#else
-static void win_crash_raw(int fd, const char* s, size_t n) {
-    fwrite(s, 1, n, stderr);
-    if (fd >= 0) _write(fd, s, (unsigned)n);
-}
-static void win_crash_log_raw(int fd, const char* s, size_t n) { if (fd >= 0) _write(fd, s, (unsigned)n); }
-static void win_crash_out(int fd, const char* s, size_t n) { crash_context::redact(fd, {s,n}, win_crash_raw); }
-static void win_crash_log_only(int fd, const char* s, size_t n) { crash_context::redact(fd, {s,n}, win_crash_log_raw); }
-static LONG WINAPI crash_handler(EXCEPTION_POINTERS* ex) {
-    auto code=ex->ExceptionRecord->ExceptionCode;
-    std::error_code ec; std::filesystem::create_directories("captures",ec);
-    char path[96]; time_t t=time(nullptr); struct tm tmv; localtime_s(&tmv,&t);
-    strftime(path,sizeof path,"captures/crash-%Y%m%d-%H%M%S.log",&tmv);
-    int fd=_open(path,_O_WRONLY|_O_CREAT|_O_TRUNC|_O_BINARY,_S_IREAD|_S_IWRITE);
-    char buf[256]; int n;
-    // the module holding the faulting instruction (issue #41: a driver or an overlay's Vulkan layer)
-    char where[384], mpath[512]="", line[1024];
-    using crash_addr::fit;
-    crash_addr::describe(where,sizeof where,(uintptr_t)ex->ExceptionRecord->ExceptionAddress,mpath,sizeof mpath);
-    n=fit(snprintf(line,sizeof line,"CRASH: Windows exception %08lX at %p%s\n",code,ex->ExceptionRecord->ExceptionAddress,where),sizeof line); win_crash_out(fd,line,n);
-    if(mpath[0]){n=fit(snprintf(line,sizeof line,"  module: %s\n",mpath),sizeof line); win_crash_out(fd,line,n);}
-    // access violations (and in-page errors): read / write / execute, and of which address
-    const EXCEPTION_RECORD* er=ex->ExceptionRecord;
-    if((code==EXCEPTION_ACCESS_VIOLATION||code==EXCEPTION_IN_PAGE_ERROR)&&er->NumberParameters>=2){
-        const ULONG_PTR kind=er->ExceptionInformation[0], target=er->ExceptionInformation[1];
-        const char* what=kind==0?"read":kind==1?"write":kind==8?"execute (DEP)":"access";
-        const uintptr_t gbase=(uintptr_t)PPC_MEM_BASE;
-        n=fit(snprintf(line,sizeof line,"  %s: %s of address %p",code==EXCEPTION_ACCESS_VIOLATION?"access violation":"in-page error",
-                       what,(void*)target),sizeof line);
-        if(target>=gbase&&target<gbase+0x100000000ull) n+=fit(snprintf(line+n,sizeof line-n," (guest address %08X)",(unsigned)(target-gbase)),sizeof line-n);
-        else if(crash_addr::describe(where,sizeof where,target)) n+=fit(snprintf(line+n,sizeof line-n,"%s",where),sizeof line-n);
-        if(n>(int)sizeof line-2) n=(int)sizeof line-2;
-        line[n++]='\n'; win_crash_out(fd,line,n);
-    }
-    if(Cpu* c=threads::current()){n=snprintf(buf,sizeof buf,"guest lr=%08X ctr=%08X\n",c->lr,c->ctr); win_crash_out(fd,buf,n);}
-    Cpu* diagnostic_cpu=threads::current();
-    crash_memory::note(fd,win_crash_out,diagnostic_cpu ? diagnostic_cpu->r : nullptr);
-    crash_addr::host_backtrace(fd,win_crash_out,ex->ContextRecord);
-    crash_context::note(fd,win_crash_out);
-    crashrec::crash_note(fd,win_crash_out);
-    exception_report::note(fd,win_crash_out);
-    if(fd>=0){win_crash_log_only(fd,"\n--- last log lines ---\n",24); log_ring_write(fd,win_crash_log_only); _close(fd); fprintf(stderr,"[crash] wrote %s\n",path);}
-    if(g_ppc_trace) { FILE* f=fopen("trace_dump.txt","w"); if(f){trace_dump(f,3000);fclose(f);} }
-    input::stop_rumble_now();  // controllers keep their last motor level after the process (issue #35)
-    return EXCEPTION_EXECUTE_HANDLER;
-}
-static void abort_handler(int) {
-    // CRT abort is not an SEH fault; route it through our existing Windows crash writer.
-    RaiseException(0x40000015u /* STATUS_FATAL_APP_EXIT */, EXCEPTION_NONCONTINUABLE, 0, nullptr);
-    _exit(134);
-}
-static void install_crash_handler() {
-    SetUnhandledExceptionFilter(crash_handler);
-    std::signal(SIGABRT, abort_handler);
-    crash_addr::prime();
-}
-#endif
 static void init_data_imports() {
     uint32_t alloc = 0, alloc_ex = 0, free_ = 0;
     for (unsigned i = 0; i < g_recomp_import_count; i++) {
@@ -273,16 +200,9 @@ static void apply_portable_mode() {
     std::filesystem::create_directories(u, ec);
     auto set = [](const char* k, const std::string& v) {
         if (getenv(k)) return;  // an explicit override wins
-#ifdef _WIN32
-        _putenv_s(k, v.c_str());
-#else
         setenv(k, v.c_str(), 0);
-#endif
     };
     set("WWHD_STATE_DIR", u + "/states");
-#ifdef __APPLE__
-    set("WWHD_DISPLAY_SETTINGS", u + "/display.plist");
-#endif
 }
 
 // The Vulkan renderer's validated opt-in CPU paths (docs/vulkan.md, "Opt-in CPU experiments"), on by
@@ -291,11 +211,7 @@ static void apply_portable_mode() {
 // measurable cost from any single one (docs/performance.md, 2026-10-07). NAME=0 turns one off.
 static void default_vulkan_cpu_paths() {
     for (const char* name : reporthdr::kVulkanCpuPaths) {  // the list: report_header.cpp
-#ifdef _WIN32
-        if (!getenv(name)) _putenv_s(name, "1");
-#else
         setenv(name, "1", 0);
-#endif
     }
 }
 
@@ -307,11 +223,7 @@ static int g_log_fd = -1;
 static size_t g_log_bytes = 0;
 static constexpr size_t kLogFileMax = 64u << 20;
 static void log_file_raw(int fd, const char* s, size_t n) {
-#ifdef _WIN32
-    if (fd >= 0) _write(fd, s, (unsigned)n);
-#else
     if (fd >= 0 && write(fd, s, n) < 0) {}
-#endif
 }
 static void log_file_line(int fd, const char* s, size_t n) {
     crash_context::redact(fd, {s, n}, log_file_raw);
@@ -364,11 +276,7 @@ static void start_log_file(bool error = false) {
         std::filesystem::remove("captures/wwhd-previous.log", ec);
         std::filesystem::rename(path, "captures/wwhd-previous.log", ec);
     }
-#ifdef _WIN32
-    g_log_fd = _open(path.c_str(), _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, _S_IREAD | _S_IWRITE);
-#else
     g_log_fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-#endif
     if (g_log_fd < 0) { LOG("[log] cannot write %s", path.c_str()); return; }
     log_ring_write(g_log_fd, log_file_line);  // the lines logged before (only the boot so far)
     log_set_sink(log_file_sink);
@@ -379,9 +287,7 @@ static void start_log_file(bool error = false) {
 // data folder found from its own location, exactly as when setup's launcher starts it there
 // (platform/start_folder.h). Relative paths in the arguments and in WWHD_ settings keep meaning the
 // folder it was started in. The line for the log (after the version line): empty when nothing changed.
-#ifndef _WIN32
 extern char** environ;
-#endif
 static std::string g_start_folder_note;
 static void enter_data_folder(int argc, char** argv) {
     namespace fs = std::filesystem;
@@ -405,11 +311,7 @@ static void enter_data_folder(int argc, char** argv) {
                 break;
             }
     std::vector<std::pair<std::string, std::string>> settings;
-#ifdef _WIN32
-    char** env = _environ;
-#else
     char** env = environ;
-#endif
     for (char** e = env; e && *e; e++) {
         const char* eq = strchr(*e, '=');
         if (!eq || eq == *e) continue;
@@ -417,11 +319,7 @@ static void enter_data_folder(int argc, char** argv) {
         if (start_folder::path_setting(name, value)) settings.push_back({name, start_folder::absolute_from(here, value)});
     }
     for (const auto& [name, value] : settings) {
-#ifdef _WIN32
-        _putenv_s(name.c_str(), value.c_str());
-#else
         setenv(name.c_str(), value.c_str(), 1);
-#endif
     }
     fs::current_path(data, ec);
     const auto from = here.u8string(), to = data.u8string();
@@ -439,28 +337,14 @@ int main(int argc, char** argv) {
     // same private user directory and verified native library identity.
     for (int i = 1; i + 1 < argc; ++i) {
         if (!strcmp(argv[i], "--user-dir")) {
-#ifdef _WIN32
-            _putenv_s("WWHD_USER_DIR", argv[++i]);
-#else
             setenv("WWHD_USER_DIR", argv[++i], 1);
-#endif
         } else if (!strcmp(argv[i], "--shader-prebuild-root")) shader_prebuild_root = argv[++i];
         else if (!strcmp(argv[i], "--shader-prebuild-result")) shaderprebuild::resultPath = argv[++i];
         else if (!strcmp(argv[i], "--shader-prebuild-library")) shaderprebuild::runtimeLibrary = argv[++i];
     }
-#ifdef WWHD_DECOMP
-    mods::code::startup(argc, argv, true);  // the decomp version: never swapped for the normal game's code-mod build
-#else
     mods::code::startup(argc, argv);
-#endif
     apply_portable_mode();
     default_vulkan_cpu_paths();
-#ifdef _WIN32
-    // Windows sleeps in steps of the system timer (15.6 ms by default): sleep_for(1 ms) took
-    // 15.7 ms, the 3 ms AX frame loop ran in bursts and vsync waits alternated 15.7 / 31.5 ms.
-    // 1 ms resolution for the whole process; Windows restores it when the process exits.
-    timeBeginPeriod(1);
-#endif
 #ifdef __ANDROID__
     // Everything lives in the app's external files folder (Android/data/<package>/files), which a
     // computer can reach over USB: game/ (the extracted game: code, content, meta), save/, and the
@@ -541,11 +425,7 @@ int main(int argc, char** argv) {
     if (const char* e = getenv("WWHD_TEST_WARM_SHADERS"); e && !strcmp(e, "1")) warm_shaders = true;
     // (the Vulkan backend's pipeline cache: WWHD_VK_WARM_PRUNE rebuilds it only in this mode)
     if (warm_shaders) {
-#ifdef _WIN32
-        _putenv_s("WWHD_WARMING_SHADERS", "1");
-#else
         setenv("WWHD_WARMING_SHADERS", "1", 1);
-#endif
     }
     crash_context::initialize();
     editor_ui::register_tab();  // the world editor's Editor tab (only with --editor)
@@ -579,7 +459,7 @@ int main(int argc, char** argv) {
     LOG("[boot] Wind Waker HD %s (%s)%s%s, %s", build::version(), build::commit(), *build::variant() ? " " : "",
         build::variant(), reporthdr::os_description().c_str());
     if (!g_start_folder_note.empty()) LOG("[boot] %s", g_start_folder_note.c_str());
-#if defined(__linux__) && !defined(__ANDROID__)
+#if !defined(__ANDROID__)
     // a v0.2.13 "<AppImage>.data" folder is no longer used (issue #55): once per start, in the log and
     // as the overlay's short notice
     if (const std::string hint = appimage::legacy_data_notice(getenv("APPIMAGE")); !hint.empty()) {
@@ -592,10 +472,8 @@ int main(int argc, char** argv) {
     if (getenv("WWHD_TEST_HOST_CRASH")) {
         LOG("[boot] WWHD_TEST_HOST_CRASH: crashing on purpose in the C library");
         size_t (*volatile len)(const char*) = strlen;
-#ifndef _WIN32
         // the C library's own strlen: zig links its own copy into the executable (Linux releases)
         if (void* f = dlsym(RTLD_DEFAULT, "strlen")) len = (size_t (*)(const char*))f;
-#endif
         LOG("%zu", len((const char*)(uintptr_t)16));
     }
     // Metal, Vulkan or a registered platform backend: --renderer=, WWHD_RENDERER_RUNTIME, Graphics > Renderer
@@ -702,9 +580,6 @@ int main(int argc, char** argv) {
         story_world_arrival::register_overlay();
         LOG("[world_island] arrival notices %s", story_world_arrival::registered() ? "on" : "unavailable (the overlay started already)");
     }
-#ifdef WWHD_DECOMP
-    decomp::init();  // decomp build: which functions run decompiled (runtime/src/decomp), after the mods
-#endif
     init_data_imports();
     mem_setup_heaps(m.data_end);
     threads::init(m);
@@ -714,8 +589,8 @@ int main(int argc, char** argv) {
     mem::write_cstr(arg0, "cking.rpx", 16);
     st32(argv_arr, arg0);
     // the game runs on its own threads; the process main thread belongs to the window system
-    const std::string shader_renderer = render::requested() == render::Api::Metal ? "metal" : "vulkan";
-    // a platform backend (gfx/renderer_ext.h) keeps its own shader caches: Metal's and Vulkan's prepared
+    const std::string shader_renderer = "vulkan";
+    // a platform backend (gfx/renderer_ext.h) keeps its own shader caches: Vulkan's prepared
     // shaders are not activated for it, and a warm-up run has nothing to prepare
     const bool own_shader_caches = render::requested() == render::Api::Platform;
     if (own_shader_caches) {
@@ -745,9 +620,6 @@ int main(int argc, char** argv) {
     if (warm_shaders || pending_shader_warm) {
         int warm_result = 1;
         // compile the shader head start once (fills the macOS Metal shader cache), then quit
-#ifdef WWHD_HAS_METAL
-        if (render::active() == render::Api::Metal) warm_result = gfx_headstart_warm();
-#endif
 #ifdef WWHD_HAS_VULKAN
         if (render::active() == render::Api::Vulkan) warm_result = gfxvk::warm_headstart_shaders();
 #endif

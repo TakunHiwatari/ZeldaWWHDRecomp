@@ -19,15 +19,10 @@
 #include <system_error>
 #include <thread>
 
-#if defined(_WIN32)
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#endif
 
 namespace fs = std::filesystem;
 using editor::Value;
@@ -246,10 +241,8 @@ void checks() {
     CHECK(!inside((root / "pkgx" / "a.glb").string(), (root / "pkg").string()));  // a common prefix is not inside
     CHECK(!inside((root / "pkg" / ".." / "pkgx" / "a.glb").string(), (root / "pkg").string()));
     CHECK(!inside((root / "pkg").string(), ""));
-#if !defined(_WIN32)
     fs::create_directory_symlink(root / "pkgx", root / "pkg" / "link");
     CHECK(!inside((root / "pkg" / "link" / "a.glb").string(), (root / "pkg").string()));  // a link out of the package
-#endif
     fs::remove_all(root);
 }
 
@@ -634,13 +627,8 @@ void kept_token_and_session() {
 }
 
 // ---------------------------------------------------------------- the listener (real sockets)
-#if defined(_WIN32)
-using sock = SOCKET;
-void close_sock(sock s) { closesocket(s); }
-#else
 using sock = int;
 void close_sock(sock s) { close(s); }
-#endif
 sock connect_to(int port) {
     sock s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     sockaddr_in a{};
@@ -670,10 +658,6 @@ std::string roundtrip(int port, const std::string& request) {
 int status_of(const std::string& response) { return response.size() > 12 ? std::atoi(response.c_str() + 9) : 0; }
 
 void listener() {
-#if defined(_WIN32)
-    WSADATA d;
-    WSAStartup(MAKEWORD(2, 2), &d);
-#endif
     FakeBackend be;
     be.session.add_package("editor-test", "Editor test", "", json(kManifest));
     auto h = std::make_shared<Handler>(be, kToken, 0);

@@ -29,10 +29,8 @@ void set_game_functions(const uintptr_t* host, const uint32_t* guest, size_t n);
 // unused, backtrace() starts in the signal handler and passes through the signal frame).
 void host_backtrace(int fd, Out out, const void* context);
 
-#ifndef _WIN32
 // the faulting instruction from the signal handler's ucontext (0 where not known)
 uintptr_t context_pc(const void* ucontext);
-#endif
 
 // once, when the crash handler is installed: does the lazy work (glibc loads libgcc_s for backtrace,
 // with malloc) outside the handler

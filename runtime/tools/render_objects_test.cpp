@@ -33,12 +33,10 @@ int main() {
         fprintf(stderr, "FAIL live line: %s\n", live.c_str());
         failures++;
     }
-#if defined(__linux__) || defined(__ANDROID__)
     if (live.find("; memory mappings ") == std::string::npos) {
         fprintf(stderr, "FAIL live line has no mapping count: %s\n", live.c_str());
         failures++;
     }
-#endif
     printf("%s\n", live.c_str());
     if (failures) fprintf(stderr, "%d failures\n", failures);
     return failures ? 1 : 0;

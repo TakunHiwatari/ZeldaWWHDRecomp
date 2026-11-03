@@ -3,11 +3,7 @@
 #include "mods/mods.h"
 #include <cassert>
 #include <cstring>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 constexpr uint32_t actor=0x16000000;
 static float step=1, factor=1;
 static bool flying=false;
@@ -54,11 +50,7 @@ extern "C" void f_025F0658_orig(Cpu*){}
 extern "C" void f_025B8AF4_orig(Cpu*){}
 extern "C" void f_025B51DC_orig(Cpu*){}
 static void map(uint32_t address,size_t size){
-#ifdef _WIN32
- auto p=VirtualAlloc(mem::ptr(address),size,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
-#else
  auto p=mmap(mem::ptr(address),size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
-#endif
  assert(p==mem::ptr(address));
 }
 int main(int argc,char** argv){

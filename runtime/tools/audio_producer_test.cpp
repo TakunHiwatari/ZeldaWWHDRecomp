@@ -24,11 +24,7 @@ void set(const char *, const std::string &) {}
 } // namespace hostui
 void log_msg(const char *, ...) {}
 static void env(const char *key, const char *value) {
-#ifdef _WIN32
-    _putenv_s(key, value);
-#else
     setenv(key, value, 1);
-#endif
 }
 int main(int argc, char **argv) {
     assert(argc == 3);

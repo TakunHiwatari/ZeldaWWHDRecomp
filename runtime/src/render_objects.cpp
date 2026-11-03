@@ -5,16 +5,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
-#if defined(__linux__) || defined(__ANDROID__)
 #include <fcntl.h>
 #include <unistd.h>
-#endif
 
 namespace render_objects {
 namespace {
 std::atomic<uint64_t> shaderCount{0}, pipelineCount{0};
 
-#if defined(__linux__) || defined(__ANDROID__)
 std::mutex mappingMutex;
 long lastMappings = -1, lastLimit = -1;
 std::chrono::steady_clock::time_point lastRead{};
@@ -40,7 +37,6 @@ long proc_number(const char* path) {
     buffer[n] = 0;
     return strtol(buffer, nullptr, 10);
 }
-#endif
 }  // namespace
 
 void set_shaders(uint64_t n) { shaderCount.store(n, std::memory_order_relaxed); }
@@ -66,7 +62,6 @@ std::string format(uint64_t shaders, uint64_t pipelines, long mappings, long lim
 
 std::string line(double maxAgeSeconds) {
     long mappings = -1, limit = -1;
-#if defined(__linux__) || defined(__ANDROID__)
     {
         std::lock_guard<std::mutex> lock(mappingMutex);
         const auto now = std::chrono::steady_clock::now();
@@ -79,9 +74,6 @@ std::string line(double maxAgeSeconds) {
         mappings = lastMappings;
         limit = lastLimit;
     }
-#else
-    (void)maxAgeSeconds;
-#endif
     return format(shaderCount.load(std::memory_order_relaxed), pipelineCount.load(std::memory_order_relaxed), mappings,
                   limit);
 }

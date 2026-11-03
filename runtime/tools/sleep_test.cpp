@@ -3,10 +3,6 @@
 #include <array>
 #include <cassert>
 #include <cstdio>
-#ifdef _WIN32
-#include <windows.h>
-#include <mmsystem.h>
-#endif
 
 using Clock = std::chrono::steady_clock;
 template<class Sleep> void measure(const char* label, Sleep sleep) {
@@ -25,10 +21,6 @@ template<class Sleep> void measure(const char* label, Sleep sleep) {
                 label, total / late.size(), late[75], late.back());
 }
 int main() {
-#ifdef _WIN32
-    // Match main.cpp's timer request when comparing the two implementations.
-    timeBeginPeriod(1);
-#endif
     host::sleep_until(Clock::now() - std::chrono::seconds(1));
     measure("standard sleep", [](auto deadline) { std::this_thread::sleep_until(deadline); });
     measure("host sleep", [](auto deadline) { host::sleep_until(deadline); });
@@ -38,7 +30,4 @@ int main() {
         assert(Clock::now() >= deadline);
     });
     other.join();
-#ifdef _WIN32
-    timeEndPeriod(1);
-#endif
 }

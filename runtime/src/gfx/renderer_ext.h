@@ -7,11 +7,9 @@
 // everything here is read only.
 //
 // A registered backend can be selected with --renderer=<key> or WWHD_RENDERER_RUNTIME=<key>, and is the
-// default with make_default. It is not offered in the Renderer menu and does not count for
-// render::can_choose(). If it cannot start, the game falls back to Metal where Metal is built in, as for
-// Vulkan.
+// default with make_default. If it cannot start, the game says why and ends, as for Vulkan.
 //
-// Caches: Metal's and Vulkan's shader and pipeline caches stay theirs. With Api::Platform active, the
+// Caches: Vulkan's shader and pipeline caches stay its own. With Api::Platform active, the
 // prepared shaders (shader_prebuild.h) are not activated, a shader warm-up run (--warm-shaders) ends
 // with RENDERER_UNAVAILABLE, and the Graphics tab's shader cache section is left out. A platform backend
 // keeps its own caches, named after its key (for example shadercache/<key>-*.bin).

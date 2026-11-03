@@ -69,19 +69,11 @@ namespace ss {class NativeRestorePipelineIssuer {public:
 #include "full_state_stream.h"
 #include "input.h"
 
-#ifdef __APPLE__
-#include <compression.h>
-#include <mach-o/ldsyms.h>
-#include <mach-o/loader.h>
-#else
 #include <lz4.h>
-#endif
 #include "platform/host.h"
 #include "gfx/renderer.h"
 #include <sys/stat.h>
-#ifndef _WIN32
 #include <unistd.h>
-#endif
 
 
 #include "runtime.h"
@@ -133,11 +125,7 @@ namespace {
 
 constexpr char kMagic[8] = {'W', 'W', 'H', 'D', 'S', 'T', 'A', 'T'};
 constexpr uint32_t kVersion = kStreamVersion;
-#ifdef __APPLE__
-constexpr uint32_t kFastVersion = 1;
-#else
 constexpr uint32_t kFastVersion = 2;
-#endif
 constexpr uint32_t kChunk = 0x10000;
 constexpr uint32_t kBlock = 8 << 20;  // unchanged fast-format block size
 
@@ -264,11 +252,7 @@ std::string state_dir() {
         std::string d;
         if (const char* e = getenv("WWHD_STATE_DIR")) d = e;
         else {
-#ifdef __APPLE__
-            d=std::string(getenv("HOME")?getenv("HOME"):".")+"/Library/Application Support/wwhd/states";
-#else
             d=host::config_dir()+"/states";
-#endif
         }
         std::error_code ec; std::filesystem::create_directories(d,ec);
         return d;
@@ -297,15 +281,6 @@ std::string slot_path(int slot, const char* ext = "bin") {
 
 void build_uuid(uint8_t out[16]) {
     memset(out, 0, 16);
-#ifdef __APPLE__
-    const auto* h = (const mach_header_64*)&_mh_execute_header;
-    const uint8_t* p = (const uint8_t*)(h + 1);
-    for (uint32_t i = 0; i < h->ncmds; i++) {
-        const auto* lc = (const load_command*)p;
-        if (lc->cmd == LC_UUID) { memcpy(out, ((const uuid_command*)lc)->uuid, 16); return; }
-        p += lc->cmdsize;
-    }
-#else
     // Hash the complete executable so an incompatible rebuild is never accepted merely because
     // its CPU structure size happens to match. Addresses are ASLR independent.
     uint64_t first=0xcbf29ce484222325ull,second=0x84222325cbf29ce4ull;
@@ -314,7 +289,6 @@ void build_uuid(uint8_t out[16]) {
     unsigned char buf[65536];size_t n;
     while((n=fread(buf,1,sizeof buf,f)))for(size_t i=0;i<n;i++){first=(first^buf[i])*0x100000001b3ull;second=(second+buf[i])*0x100000001b3ull;}
     fclose(f);memcpy(out,&first,8);memcpy(out+8,&second,8);
-#endif
 }
 
 uint64_t game_id() {
@@ -369,18 +343,11 @@ bool write_slot(int slot, const Header& h0, const std::vector<uint8_t>& payload,
     unsigned nt = std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
     for (unsigned t = 0; t < nt; t++)
         pool.emplace_back([&] {
-#ifdef __APPLE__
-            std::vector<uint8_t> scratch(compression_encode_scratch_buffer_size(COMPRESSION_LZ4));
-#endif
             for (size_t i; (i = next++) < nblocks;) {
                 size_t raw = std::min<size_t>(kBlock, payload.size() - i * kBlock);
                 std::vector<uint8_t>& o = out[i];
                 o.resize(8 + raw + raw / 8 + 1024);
-#ifdef __APPLE__
-                size_t n = compression_encode_buffer(o.data() + 8, o.size() - 8, payload.data() + i * kBlock, raw, scratch.data(), COMPRESSION_LZ4);
-#else
                 size_t n = (size_t)LZ4_compress_default((const char*)payload.data()+i*kBlock,(char*)o.data()+8,(int)raw,(int)o.size()-8);
-#endif
                 uint32_t hdr[2] = {(uint32_t)raw, (uint32_t)n};
                 if (!n || n >= raw) {  // incompressible: stored
                     memcpy(o.data() + 8, payload.data() + i * kBlock, raw);
@@ -1057,11 +1024,7 @@ std::string utf8_from_utf16be(uint32_t p, int max) {
 std::string now_text() {
     time_t t = time(nullptr);
     struct tm tmv;
-#ifdef _WIN32
-    localtime_s(&tmv, &t);
-#else
     localtime_r(&t, &tmv);
-#endif
     char buf[32];
     strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S", &tmv);
     return buf;
@@ -1485,12 +1448,7 @@ bool newer_is_portable(int slot) {
     struct stat a{}, b{};
     bool full = stat(slot_path(slot).c_str(), &a) == 0, port = stat(slot_path(slot, pstate::kExtension).c_str(), &b) == 0;
     if (full && port) {
-#ifdef __APPLE__
-        return b.st_mtimespec.tv_sec > a.st_mtimespec.tv_sec ||
-               (b.st_mtimespec.tv_sec == a.st_mtimespec.tv_sec && b.st_mtimespec.tv_nsec >= a.st_mtimespec.tv_nsec);
-#else
         return b.st_mtime >= a.st_mtime;
-#endif
     }
     return port;
 }
@@ -1542,11 +1500,7 @@ SlotInfo full_slot_info(int slot) {
     if (info.compatible || memcmp(h.magic, kMagic, 8) == 0) {
         time_t t = (time_t)h.created;
         struct tm tmv;
-#ifdef _WIN32
-        localtime_s(&tmv,&t);
-#else
         localtime_r(&t, &tmv);
-#endif
         char buf[64];
         strftime(buf, sizeof buf, "%b %d %H:%M:%S", &tmv);
         info.when = buf;

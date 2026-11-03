@@ -6,12 +6,6 @@
 void log_msg(const char*, ...) {}
 namespace input { void set_touch(bool, float, float) {} }
 namespace aspect { void set_window_aspect(float) {} }
-#ifdef _WIN32
-static void setenv(const char* name, const char* value, int) {
-    _putenv_s(name, value);
-}
-static void unsetenv(const char* name) { _putenv_s(name, ""); }
-#endif
 int main() {
     using namespace gaming_mode;
     for (auto platform : {Platform::Linux, Platform::Windows}) {

@@ -9,23 +9,15 @@
 #include <cstdlib>
 #include <stdexcept>
 #include <utility>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
 #include <unistd.h> // Keep POSIX link() visible: fixture names must not collide with it.
-#endif
 namespace {
 constexpr uint32_t player_addr = 0x11000000, process = 0x11010000, camera = process+0x248;
 bool focus=true, blocked=false, preview=false, throws=false, disable_inside=false;
 unsigned calls=0;
 uint16_t seen_yaw=0, seen_pitch=0;
 void map(uint32_t a) {
-#ifdef _WIN32
-    auto p=VirtualAlloc(mem::ptr(a),65536,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
-#else
     auto p=mmap(mem::ptr(a),65536,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
-#endif
     assert(p==mem::ptr(a));
 }
 uint32_t type_style(unsigned type,unsigned mode) {return GD(0x10049350)+type*0x40+0x18+mode*2;}

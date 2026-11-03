@@ -15,7 +15,7 @@
  * (tools/recomp/rawstore.py relies on both). Build it at -O0 and -O2
  * (tools/recomp/test_ppc_f32_exact.py does both); the host conversions it replaced fail here. */
 /* -std=c11 hides mmap's MAP_ANONYMOUS on glibc unless a POSIX/default source level is asked for. */
-#if !defined(_WIN32) && !defined(_DEFAULT_SOURCE)
+#if !defined(_DEFAULT_SOURCE)
 #define _DEFAULT_SOURCE 1
 #endif
 #include "ppc.h"
@@ -24,13 +24,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
 #ifndef MAP_ANONYMOUS
 #define MAP_ANONYMOUS MAP_ANON
-#endif
 #endif
 
 static int fails;
@@ -121,17 +117,10 @@ static void round_trip(Cpu* c, uint32_t w) {
 int main(int argc, char** argv) {
     int exhaustive = argc > 1 && !strcmp(argv[1], "--exhaustive");
     void* page = PPC_MEM_BASE + kSrc;  /* the guest page the round trips use, at its guest address */
-#ifdef _WIN32
-    if (VirtualAlloc(page, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) != page) {
-        fprintf(stderr, "ppc_f32_exact_test: VirtualAlloc guest page failed (%lu)\n", (unsigned long)GetLastError());
-        return 1;
-    }
-#else
     if (mmap(page, 0x10000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != page) {
         perror("ppc_f32_exact_test: mmap guest page");
         return 1;
     }
-#endif
     static Cpu cpu;
     Cpu* c = &cpu;
     memset(c, 0, sizeof *c);

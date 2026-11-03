@@ -10,11 +10,7 @@
 #include <cstring>
 #include <map>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace own=story_enemy_ownership;
 namespace enemy=story_enemies;
@@ -27,11 +23,7 @@ unsigned next_marker=0,claims=0,bk_exec=0,mo_exec=0,cc_exec=0,destructors=0,requ
 uint32_t queued_pid=50;bool terminal_cc=false,terminal_tn=false,st_split=false;unsigned st_upper_requests=0;unsigned tn_exec=0,cape_exec=0,kid_requests=0;
 constexpr uint32_t TN=0x20030000,Sword=0x20034000,Cape=0x20036000,ST=0x2002B000,Club=0x2002E000;
 void map_memory(uint32_t a,uint32_t n){
-#ifdef _WIN32
- assert(VirtualAlloc(mem::ptr(a),n,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
  assert(mmap(mem::ptr(a),n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 uint32_t run(uint32_t fn,uint32_t a){Cpu c{};c.r[3]=a;c.r[4]=123;c.pc=456;c.f[2].ps0=42;hooks.at(fn)(&c);assert(c.r[4]==123&&c.pc==456&&c.f[2].ps0==42);return c.r[3];}
 void original(Cpu*c,uint32_t fn){const uint32_t a=c->r[3];

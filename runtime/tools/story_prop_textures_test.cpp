@@ -4,11 +4,7 @@
 #include "runtime.h"
 #include <cassert>
 #include <cstring>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace P=story_prop_textures;namespace T=story_actor_textures;
 namespace {constexpr uint32_t A=0x20000000,M=A+0x1000,Fmdl=A+0x2000,Mat=A+0x3000,R=A+0x4000,Names=A+0x5000,Refs=A+0x6000,Ftex=A+0x7000,Toon=A+0x8000,Strings=A+0x9000;bool owner=true,fail_bind=false;unsigned bindings=0;T::Binding captured{};
@@ -18,11 +14,7 @@ void fixture(uint32_t type,const char*model,const char*material,const char*textu
 }
 namespace story_actor_textures {bool cached(Cpu*,uint32_t token,Texture&out){if(token!=1)return false;out.ftex=0x60000000;return true;}bool cached_ready(uint32_t token,Texture&out){return cached(nullptr,token,out);}bool bind(const Binding&b,const Texture&t){if(fail_bind)return false;++bindings;captured=b;st32(Refs,t.ftex);return true;}}
 int main(){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(A),0x10000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(A),0x10000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 assert(P::configure(verify));Cpu c{};P::Context ctx{A,12,3,8,0,M,A+0x7000};
 for(auto type:{0u,3u,15u}){ctx.type=type;const char*model=type==0?"obm_kotubo1":type==3?"ktaru_01":"kkiba_00";const char*material=type==0?"mkotubo1_v":type==3?"lambert48":"lambert49";const char*texture=type==0?"Txm_tsubo02":type==3?"k_taru04":"k_taru02";fixture(type,model,material,texture,type==3?2:1);assert(P::apply(&c,ctx,4,{{texture,1}}));assert(captured.slot==0&&captured.resource==R&&captured.original_ftex==Ftex&&ld32(Refs+4)==Toon);
 // Full-state rebind after native-managed toon replacement preserves live slot1.

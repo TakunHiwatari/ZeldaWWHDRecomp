@@ -15,11 +15,7 @@
 #include "runtime.h"
 #include "savestate.h"
 #include "mods/content.h"
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 // hle/fs.cpp reports opened language packs to the right-to-left text support (not under test)
 namespace rtl_text { void language_pack_opened(const std::string&) {} }
 namespace game_layouts { void note_open(const std::string&, const std::string&) {} }
@@ -47,11 +43,7 @@ std::string text(const fs::path& p){std::ifstream in(p);return {std::istreambuf_
 int main(int argc,char** argv){
  assert(argc==2);bool on=std::string(argv[1])=="on";assert(on||std::string(argv[1])=="off");
  auto address=mem::ptr(base);constexpr size_t memory_size=65536;
-#ifdef _WIN32
- auto memory=VirtualAlloc(address,memory_size,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
-#else
  auto memory=mmap(address,memory_size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0);
-#endif
  assert(memory==address);
  auto root=fs::temp_directory_path()/("wwhd-fs-content-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
  config::game_dir=(root/"game").string();config::save_dir=(root/"save").string();
@@ -84,10 +76,6 @@ int main(int argc,char** argv){
  while(call("coreinit:FSReadDir",{0,0,dir,base+2048,0})==0){if(mem::read_cstr(base+2048+0x64)=="model.bin"){found=true;assert(ld32(base+2048+0x10)==strlen(expected));}}
  assert(found);assert(call("coreinit:FSCloseDir",{0,0,dir})==0);
  assert(text(original)=="original"&&text(replacement)=="replacement bytes");fs::remove_all(root);
-#ifdef _WIN32
- VirtualFree(memory,0,MEM_RELEASE);
-#else
  munmap(memory,memory_size);
-#endif
  std::cout<<"Guest FS "<<(on?"enabled":"disabled")<<": open/read/stat/enumerate/write/savestate passed\n";
 }

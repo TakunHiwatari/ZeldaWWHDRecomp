@@ -185,11 +185,7 @@ void on_auto_saved(int n) {
     start_recording(n);
     time_t t = time(nullptr);
     struct tm tmv;
-#ifdef _WIN32
-    localtime_s(&tmv, &t);
-#else
     localtime_r(&t, &tmv);
-#endif
     char when[32];
     strftime(when, sizeof when, "%H:%M:%S", &tmv);
     update_note(n, when);

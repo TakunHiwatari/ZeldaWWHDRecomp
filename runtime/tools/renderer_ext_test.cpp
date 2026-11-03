@@ -1,6 +1,5 @@
-// gfx/renderer_ext.h (issue #185): a platform port's own renderer. Built like the macOS default (Metal
-// and Vulkan in one executable) with stub backend tables: nothing registered keeps today's choice and
-// names; a registered backend is chosen by its key or as the default, stays out of can_choose(), and a
+// gfx/renderer_ext.h (issue #185): a platform port's own renderer, with stub backend tables: nothing
+// registered keeps Vulkan and its names; a registered backend is chosen by its key or as the default, and a
 // second registration or one after choose() is ignored with a log line. Also the two GX2 decisions of
 // gx2_core.cpp (gx2/backend_hooks.h) with a stub backend: GX2DrawDone for a save state and the
 // shader-key mask of a register change.
@@ -36,36 +35,17 @@ void fatal(const char* fmt, ...) {
 }
 namespace audio { void finish_dump() {} }
 namespace screenshot { void finish() {} }
-static std::string g_saved;  // display.plist "renderer"
-namespace gfx {
-bool host_setting(const char* key, std::string& value) {
-    if (strcmp(key, "renderer") || g_saved.empty()) return false;
-    value = g_saved;
-    return true;
-}
-void set_host_setting(const char*, const std::string& value) { g_saved = value; }
-void show_startup_notice(const std::string&, const std::string&) {}
-}  // namespace gfx
 static std::vector<render::Api> g_decompiler;
 void select_decompiler_api(render::Api api) { g_decompiler.push_back(api); }  // gx2/decompiler_glue.cpp
 
 // ---------------------------------------------------------------- stub backends
 namespace {
 
-// the environment, also on Windows (no setenv there; an empty value removes the variable)
 void set_env(const char* name, const char* value) {
-#ifdef _WIN32
-    _putenv_s(name, value);
-#else
     setenv(name, value, 1);
-#endif
 }
 void unset_env(const char* name) {
-#ifdef _WIN32
-    _putenv_s(name, "");
-#else
     unsetenv(name);
-#endif
 }
 
 int g_inits[3], g_waits, g_flushes, g_idles, g_writebacks;
@@ -117,14 +97,6 @@ render::ext::PlatformBackend stub(const char* name = "deko3d", const char* key =
 }  // namespace
 
 namespace render {
-const Backend& metal_backend() {
-    static const Backend b = [] {
-        Backend b = table(Api::Metal);
-        b.init = [] { ++g_inits[0]; };
-        return b;
-    }();
-    return b;
-}
 const Backend& vulkan_backend() {
     static const Backend b = [] {
         Backend b = table(Api::Vulkan);
@@ -148,7 +120,6 @@ bool logged(const char* text) {
 void reset() {
     render::ext::reset_for_test();
     render::g_backend = nullptr;
-    g_saved.clear();
     g_log.clear();
     g_decompiler.clear();
     unset_env("WWHD_RENDERER_RUNTIME");
@@ -161,32 +132,24 @@ void choose(std::vector<const char*> args) {
     render::choose(int(args.size()), const_cast<char**>(args.data()));
 }
 
-// nothing registered: today's renderer choice and names
+// nothing registered: Vulkan and its names
 void unchanged() {
     reset();
     assert(!render::ext::registered());
-    assert(!strcmp(render::api_name(Api::Metal), "Metal") && !strcmp(render::api_name(Api::Vulkan), "Vulkan"));
-    assert(!strcmp(render::api_key(Api::Metal), "metal") && !strcmp(render::api_key(Api::Vulkan), "vulkan"));
-    assert(render::compiled(Api::Metal) && render::compiled(Api::Vulkan) && !render::compiled(Api::Platform));
-    assert(render::can_choose());
-    assert(render::preferred() == Api::Metal);  // default_api()
+    assert(!strcmp(render::api_name(Api::Vulkan), "Vulkan") && !strcmp(render::api_key(Api::Vulkan), "vulkan"));
+    assert(render::compiled(Api::Vulkan) && !render::compiled(Api::Platform));
     choose({});
-    assert(render::requested() == Api::Metal && logged("renderer: Metal (default)"));
+    assert(render::requested() == Api::Vulkan && logged("renderer: Vulkan (default)"));
     choose({"--renderer=vulkan"});
     assert(render::requested() == Api::Vulkan && logged("renderer: Vulkan (command line)"));
-    choose({"--renderer", "moltenvk"});
-    assert(render::requested() == Api::Vulkan);
     g_log.clear();
     choose({"--renderer=deko3d"});  // not a renderer without a registration
-    assert(render::requested() == Api::Metal && logged("unknown renderer 'deko3d' (metal or vulkan)"));
-    set_env("WWHD_RENDERER_RUNTIME", "vulkan");
+    assert(render::requested() == Api::Vulkan && logged("unknown renderer 'deko3d' (vulkan)"));
+    set_env("WWHD_RENDERER_RUNTIME", "vk");
     choose({});
-    assert(render::requested() == Api::Vulkan);
+    assert(render::requested() == Api::Vulkan && logged("renderer: Vulkan (WWHD_RENDERER_RUNTIME)"));
     unset_env("WWHD_RENDERER_RUNTIME");
-    g_saved = "vulkan";
-    assert(render::preferred() == Api::Vulkan);
     choose({});
-    assert(render::requested() == Api::Vulkan && logged("renderer: Vulkan (saved setting)"));
     render::init();
     assert(render::g_backend == &render::vulkan_backend() && g_inits[1] == 1);
     assert(g_decompiler.size() == 1 && g_decompiler[0] == Api::Vulkan);
@@ -194,61 +157,44 @@ void unchanged() {
     reset();
 }
 
-// a registered backend: its key and names, the default, out of can_choose()
+// a registered backend: its key and names, the default
 void registered() {
     reset();
     render::ext::register_backend(stub());
     const render::ext::PlatformBackend* p = render::ext::registered();
     assert(p && !strcmp(p->name, "deko3d") && p->table == &platform_table());
     assert(!strcmp(render::api_name(Api::Platform), "deko3d") && !strcmp(render::api_key(Api::Platform), "deko3d"));
-    assert(!strcmp(render::api_name(Api::Metal), "Metal") && !strcmp(render::api_name(Api::Vulkan), "Vulkan"));
-    assert(render::compiled(Api::Platform) && render::can_choose());
-    assert(render::preferred() == Api::Platform);  // make_default
-    choose({});
+    assert(!strcmp(render::api_name(Api::Vulkan), "Vulkan"));
+    assert(render::compiled(Api::Platform));
+    choose({});  // make_default
     assert(render::ext::sealed());
     assert(render::requested() == Api::Platform && logged("renderer: deko3d (default)"));
     render::init();
     assert(render::g_backend == &platform_table() && render::platform() && !render::vulkan());
     assert(render::active() == Api::Platform && g_inits[2] == 1 && logged("deko3d renderer started"));
     assert(g_decompiler.size() == 1 && g_decompiler[0] == Api::Platform);
-    // the command line and environment still pick Metal or Vulkan; the key picks the platform backend
+    // the command line and environment still pick Vulkan; the key picks the platform backend
     choose({"--renderer=vulkan"});
     assert(render::requested() == Api::Vulkan);
     choose({"--renderer=DEKO3D"});
     assert(render::requested() == Api::Platform && logged("renderer: deko3d (command line)"));
     g_log.clear();
     choose({"--renderer=gl"});
-    assert(render::requested() == Api::Platform && logged("unknown renderer 'gl' (metal, vulkan or deko3d)"));
-    set_env("WWHD_RENDERER_RUNTIME", "metal");
-    choose({});
-    assert(render::requested() == Api::Metal);
-    unset_env("WWHD_RENDERER_RUNTIME");
-    // a saved Graphics > Renderer choice wins over make_default, as over Metal today
-    g_saved = "vulkan";
+    assert(render::requested() == Api::Platform && logged("unknown renderer 'gl' (vulkan or deko3d)"));
+    set_env("WWHD_RENDERER_RUNTIME", "vulkan");
     choose({});
     assert(render::requested() == Api::Vulkan);
+    unset_env("WWHD_RENDERER_RUNTIME");
 
-    // make_default = false: Metal stays the default, the key still selects it
+    // make_default = false: Vulkan stays the default, the key still selects it
     reset();
     render::ext::PlatformBackend opt = stub();
     opt.make_default = false;
     render::ext::register_backend(opt);
-    assert(render::preferred() == Api::Metal);
     choose({});
-    assert(render::requested() == Api::Metal);
+    assert(render::requested() == Api::Vulkan);
     choose({"--renderer=deko3d"});
     assert(render::requested() == Api::Platform);
-
-    // cannot start: Metal, as after a Vulkan failure
-    reset();
-    render::ext::register_backend(stub());
-    g_platform_fails = true;
-    choose({});
-    render::init();
-    assert(render::g_backend == &render::metal_backend() && g_inits[2] == 1 && g_inits[0] == 1);
-    assert(render::requested() == Api::Platform && render::active() == Api::Metal);
-    assert(logged("deko3d renderer could not start: no GPU -- falling back to Metal"));
-    assert(g_decompiler.size() == 2 && g_decompiler[1] == Api::Metal);
     reset();
 }
 
@@ -265,7 +211,7 @@ void rules() {
     reset();
     choose({});
     render::ext::register_backend(stub());
-    assert(!render::ext::registered() && render::requested() == Api::Metal);
+    assert(!render::ext::registered() && render::requested() == Api::Vulkan);
     assert(logged("renderer backend registered too late (deko3d): register at start-up, before render::choose()"));
 
     reset();
@@ -293,7 +239,7 @@ void gx2_hooks() {
     assert(counts(0, 0, 1, 1));
     gx2::draw_done(false, false);
     assert(counts(1, 0, 0, 1));
-    // Vulkan / Metal (no gpu_idle): wait_idle for a save state, as before; lazy queues the work
+    // Vulkan (no gpu_idle): wait_idle for a save state, as before; lazy queues the work
     render::g_backend = &render::vulkan_backend();
     gx2::draw_done(false, true);
     assert(counts(1, 0, 0, 1));
@@ -301,9 +247,6 @@ void gx2_hooks() {
     assert(counts(1, 0, 0, 1));
     gx2::draw_done(true, false);
     assert(counts(0, 1, 0, 1));
-    render::g_backend = &render::metal_backend();
-    gx2::draw_done(false, true);
-    assert(counts(1, 0, 0, 1));
 
     // the platform's mask decides, without WWHD_VK_SHADER_KEY_DIRTY
     unset_env("WWHD_VK_SHADER_KEY_DIRTY");
@@ -313,14 +256,12 @@ void gx2_hooks() {
     assert(gx2::shader_key_changed(platform, 0x100, 0x10, 0x30));
     assert(!gx2::shader_key_changed(platform, 0x101, 1, 2));        // mask 0: never
     assert(gx2::shader_key_changed(platform, 0x102, 1, 2));         // not in the mask: counts
-    // Metal and Vulkan: as before (Vulkan's mask only with WWHD_VK_SHADER_KEY_DIRTY=1)
+    // Vulkan: as before (its mask only with WWHD_VK_SHADER_KEY_DIRTY=1)
     assert(!gx2::pick_shader_key_mask(nullptr));
-    assert(!gx2::pick_shader_key_mask(&render::metal_backend()));
     assert(!gx2::pick_shader_key_mask(&render::vulkan_backend()));
     assert(gx2::shader_key_changed(nullptr, 0x101, 1, 2));
     set_env("WWHD_VK_SHADER_KEY_DIRTY", "1");
     assert(gx2::pick_shader_key_mask(&render::vulkan_backend()) == gx2::vulkan_shader_key_mask);
-    assert(!gx2::pick_shader_key_mask(&render::metal_backend()));
     assert(gx2::pick_shader_key_mask(&platform_table()) == stub_key_mask);
     unset_env("WWHD_VK_SHADER_KEY_DIRTY");
     const uint32_t prim = uint32_t(Latte::REGADDR::VGT_PRIMITIVE_TYPE);  // Vulkan's mask: bits 0-5

@@ -16,11 +16,7 @@
 #include "mods/story_store.h"
 #include "runtime.h"
 
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 using namespace story_chart;
 
@@ -36,11 +32,7 @@ constexpr uint32_t kSave = kArena, kMenu = kArena + 0x2000, kMain = kArena + 0x3
 constexpr uint32_t kPaneStride = 0x100;
 
 void* map(uint32_t at, uint32_t size) {
-#ifdef _WIN32
-    return VirtualAlloc(mem::ptr(at), size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     return mmap(mem::ptr(at), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-#endif
 }
 
 uint32_t pane(unsigned i) { return kPanes + i * kPaneStride; }

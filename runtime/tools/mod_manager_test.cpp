@@ -15,11 +15,7 @@ float speed = 1, sensitivity = .15f;
 std::map<std::string,std::string> preferences;
 int reads = 0, writes = 0;
 void env(const char* key, const char* value) {
-#ifdef _WIN32
-    _putenv_s(key, value ? value : "");
-#else
     if (value) setenv(key,value,1); else unsetenv(key);
-#endif
 }
 }
 namespace mods {

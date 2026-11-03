@@ -7,11 +7,7 @@
 #include <limits>
 #include <map>
 #include <stdexcept>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 // Strong synthetic regional code map catches unmapped and double-mapped hooks.
 extern "C" {
 extern const GuestStep g_guest_code_steps[]={{0,0},{0x02000000,0x100000},{0x03000000,0}};
@@ -30,13 +26,8 @@ mod_actor::attention::Priority other_check(uint32_t){return mod_actor::attention
 void run(double expected,uint32_t list='L',uint32_t actor=Actor,uint32_t out=Out){Cpu c{};c.r[3]=Arena;c.r[4]=list;c.r[5]=actor;c.r[8]=out;c.f[2].ps0=42;Cpu expected_cpu=c;original(&expected_cpu,GC(0x024EB2D4));expected_cpu.f[1].ps0=expected;const unsigned n=delegated;hooks.at(GC(0x024EB2D4))(&c);assert(delegated==n+1);assert(std::memcmp(&c,&expected_cpu,sizeof c)==0);}
 }
 int main(){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(Arena),0x3000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-assert(VirtualAlloc(mem::ptr(RuntimeOut),0x1000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(Arena),0x3000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
 assert(mmap(mem::ptr(RuntimeOut),0x1000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 using namespace mod_actor::attention;auto free=[](uint32_t f){assert(f==GC(0x024EB2D4));return std::string();};auto conflict=[](uint32_t){return std::string("other");};auto replace=[](uint32_t f,void(*fn)(Cpu*)){assert(f==GC(0x024EB2D4));hooks[f]=fn;};
 assert(!install(free,replace));assert(!configure(nullptr,check)&&!configure(original,nullptr));assert(configure(original,check)&&configure(original,check));assert(!configure(other,check)&&!configure(original,other_check));assert(!available(conflict)&&!install(conflict,replace)&&hooks.empty());assert(install(free,replace)&&hooks.size()==1&&hooks.count(0x025EB2D4));assert(install(conflict,replace)&&hooks.size()==1);
 priority=Priority::Normal;run(8);priority=Priority::Low;run(16);run(16,'L',Actor,RuntimeOut);priority=Priority::High;run(4);run(4,'L',Actor,RuntimeOut);priority=Priority::None;run(8);priority=Priority(99);run(8);

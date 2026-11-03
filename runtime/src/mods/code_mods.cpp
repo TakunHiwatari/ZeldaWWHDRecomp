@@ -35,25 +35,13 @@ json::Value read(const fs::path& path) { return read_build_json(path); }
 namespace {
 bool g_fixed_build=false;  // startup(..., true): the decomp version
 void environment(const char* name,const std::string& value){
-#ifdef _WIN32
-    _putenv_s(name,value.c_str());
-#else
     setenv(name,value.c_str(),1);
-#endif
 }
 bool replace(const std::string& executable,std::string& error){
     if(launch_args.empty()){error="Restart command is unavailable";return false;}
     auto args=launch_args;args[0]=executable;
-#ifdef _WIN32
-    std::wstring command;
-    for(const auto& a:args){if(!command.empty())command+=L' ';command+=host::process_quote(host::process_wide(a));}
-    STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
-    if(!CreateProcessW(nullptr,command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi)){error="Cannot restart the game";return false;}
-    CloseHandle(pi.hThread);CloseHandle(pi.hProcess);std::_Exit(0);
-#else
     std::vector<char*> argv;for(auto& a:args)argv.push_back(a.data());argv.push_back(nullptr);
     execv(executable.c_str(),argv.data());error="Cannot restart the game (error "+std::to_string(errno)+")";return false;
-#endif
 }
 fs::path selected(){
     if(!fs::is_regular_file(install_dir/"code-mods-active.json"))return {};

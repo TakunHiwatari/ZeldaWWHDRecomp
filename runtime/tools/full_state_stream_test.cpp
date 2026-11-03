@@ -12,11 +12,7 @@
 #include <string>
 #include <utility>
 #include <vector>
-#ifdef _WIN32
-#include <process.h>
-#else
 #include <unistd.h>
-#endif
 #include "../src/savestate.cpp"
 #include "state_file_section.h"
 namespace config {std::string game_dir="/nonexistent-synthetic-state-test";}
@@ -37,12 +33,6 @@ ss::FullStateHeader header(uint32_t version=3) {
 void legacy_fixture(uint32_t version,bool oldHeader,const std::vector<uint8_t>& raw) {
     auto h=header(version);h.header_size=oldHeader?ss::kLegacyHeaderSize:sizeof h;h.raw_size=raw.size();h.blocks=1;
     std::vector<uint8_t> encoded(raw.size()*2+1024);size_t n=0;
-#ifdef __APPLE__
-    if(version==1) {
-        std::vector<uint8_t> scratch(compression_encode_scratch_buffer_size(COMPRESSION_LZ4));
-        n=compression_encode_buffer(encoded.data(),encoded.size(),raw.data(),raw.size(),scratch.data(),COMPRESSION_LZ4);
-    } else
-#endif
     n=LZ4_compress_default(reinterpret_cast<const char*>(raw.data()),reinterpret_cast<char*>(encoded.data()),raw.size(),encoded.size());
     assert(n && n<raw.size());
     FILE* f=fopen(ss::slot_path(1).c_str(),"wb");assert(f);assert(fwrite(&h,h.header_size,1,f)==1);
@@ -51,18 +41,10 @@ void legacy_fixture(uint32_t version,bool oldHeader,const std::vector<uint8_t>& 
 }
 }
 int main() {
-#ifdef _WIN32
-    const auto process_id=_getpid();
-#else
     const auto process_id=getpid();
-#endif
     const auto directory=std::filesystem::temp_directory_path()/std::filesystem::path("wwhd-synthetic-state-test-"+std::to_string(process_id));
     assert(!std::filesystem::exists(directory));std::filesystem::create_directory(directory);
-#ifdef _WIN32
-    assert(_putenv_s("WWHD_STATE_DIR",directory.string().c_str())==0);
-#else
     assert(setenv("WWHD_STATE_DIR",directory.string().c_str(),1)==0);
-#endif
     struct Cleanup {std::filesystem::path path;~Cleanup(){std::filesystem::remove_all(path);}} cleanup{directory};
     constexpr uint32_t base=0x10000000;
     std::vector<uint8_t> memory(4*ss::kMemoryChunk), restored(memory.size(),0xcc);
@@ -126,9 +108,6 @@ int main() {
         ss::FullStateHeader parsed{};assert(ss::read_full_state_header(f,parsed,why));std::vector<uint8_t> decoded;
         assert(ss::read_full_state_payload(f,parsed,decoded,why));for(size_t i=0;i<64;++i)assert(decoded[i]=="ABCD"[i%4]);fclose(f);
         legacy_fixture(2,legacyHeader,state->payload);
-#ifdef __APPLE__
-        legacy_fixture(1,legacyHeader,state->payload);
-#endif
     }
     // Independent Apple-framing golden: second block refers to the previous
     // decoded block's dictionary, then a stored block and exact terminator.

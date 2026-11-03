@@ -401,11 +401,7 @@ static void test_face_auto() {
     std::error_code ec;
     CHECK(std::filesystem::create_directory(dir, ec));
     std::string path = dir + "/controls.json";
-#ifdef _WIN32
-    _putenv_s("WWHD_CONTROLS", path.c_str());
-#else
     setenv("WWHD_CONTROLS", path.c_str(), 1);
-#endif
     Mapping live = Mapping::defaults();
     note_face_labels(xbox);
     set_face_auto(live, true);
@@ -923,11 +919,7 @@ static void test_files() {
     CHECK(load_file(path, r, &err) && r == m);
     CHECK(!load_file(std::string(dir) + "/missing.json", r, &err));
     // the live mapping: WWHD_CONTROLS points it at our file
-#ifdef _WIN32
-    _putenv_s("WWHD_CONTROLS",path.c_str());
-#else
     setenv("WWHD_CONTROLS", path.c_str(), 1);
-#endif
     CHECK(default_path() == path);
     load_startup();
     CHECK(current() == m);

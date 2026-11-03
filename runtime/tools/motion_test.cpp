@@ -17,23 +17,11 @@
 #include <cstring>
 #include <thread>
 
-#ifdef _WIN32
-// (windows.h defines near and far as empty macros, min and max as macros)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
-#endif
 
 void log_msg(const char* fmt, ...) {
     va_list ap;
@@ -303,13 +291,7 @@ static void test_dsu_packets() {
 }
 
 static void test_dsu_loopback() {
-#ifdef _WIN32
-    WSADATA wsa;
-    WSAStartup(MAKEWORD(2, 2), &wsa);
-    using sock = SOCKET;
-#else
     using sock = int;
-#endif
     // a tiny DSU server on a free loopback port: answers each pad data request with a sample
     sock s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     sockaddr_in a{};
@@ -320,13 +302,8 @@ static void test_dsu_loopback() {
     socklen_t len = sizeof a;
     getsockname(s, (sockaddr*)&a, &len);
     const uint16_t port = ntohs(a.sin_port);
-#ifdef _WIN32
-    DWORD tv = 100;
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
-#else
     timeval tv{0, 100000};
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-#endif
     std::atomic<int> got{0};
     dsu::PadData last;
     std::mutex mu;
@@ -369,11 +346,7 @@ static void test_dsu_loopback() {
     t0 = std::chrono::steady_clock::now();
     client.stop();
     assert(std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(500));
-#ifdef _WIN32
-    closesocket(s);
-#else
     close(s);
-#endif
 }
 
 

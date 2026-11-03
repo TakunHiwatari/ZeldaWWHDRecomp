@@ -34,11 +34,7 @@ std::vector<AllocRec>runtime_alloc_log(){return allocations;}
 int main(){
  (void)map_arena;(void)unmap_arena;(void)covered;
  constexpr uint32_t mapped_bytes=0x30000;
-#ifdef _WIN32
- auto*guest=static_cast<uint8_t*>(VirtualAlloc(PPC_MEM_BASE+arena_at,mapped_bytes,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
  auto*guest=static_cast<uint8_t*>(mmap(PPC_MEM_BASE+arena_at,mapped_bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON|MAP_FIXED,-1,0));
-#endif
  assert(guest==PPC_MEM_BASE+arena_at);std::memset(guest,0,mapped_bytes);
  {
   Readiness fixture;std::array<std::unique_ptr<S::Session>,3>sessions;
@@ -66,9 +62,5 @@ int main(){
   {auto held=sessions[1]->try_fence();assert(held&&!sessions[1]->unexposed());}
   assert(!abandoned->finish_load(view())&&!abandoned->begin_save());
  }
-#ifdef _WIN32
- assert(VirtualFree(guest,0,MEM_RELEASE));
-#else
  assert(munmap(guest,mapped_bytes)==0);
-#endif
 }

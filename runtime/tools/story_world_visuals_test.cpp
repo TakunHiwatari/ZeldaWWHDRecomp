@@ -11,11 +11,7 @@
 #include "mods/story_world_visuals.h"
 #include "mods/story_chart.h"
 #include "runtime.h"
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace {
 using namespace story_world_visuals;
@@ -25,11 +21,7 @@ std::map<uint32_t,Process> processes;
 uint32_t nextpid=10,layer=0x12345678,spawns=0,deletes=0;bool enabled=true,deny_owns=false,throw_create=false;
 uint32_t scene(int room){return Base+uint32_t(room)*0x1000;}
 void map(uint32_t a,uint32_t n){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(a),n,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(a),n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 uint32_t invoke(Cpu*,uint32_t fn,std::initializer_list<uint32_t> args){const std::vector<uint32_t>a(args);switch(fn){
 case 0x025DC80C:return scene(int(a.at(0)));

@@ -4,22 +4,14 @@
 #include "runtime.h"
 #include <cassert>
 #include <cstdlib>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 namespace { bool blocked = false; }
 namespace overlay { bool blocks_input() { return blocked; } }
 namespace timebase { void set_clock_rate(unsigned r) { game_clock::set_rate(r); } }
 namespace mods { void trace(const char*, ...) {} }
 namespace audio { void flush() {} }
 void map(uint32_t address) {
-#ifdef _WIN32
-    auto p = VirtualAlloc(mem::ptr(address), 65536, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     auto p = mmap(mem::ptr(address), 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-#endif
     assert(p == mem::ptr(address));
 }
 int main(int argc, char** argv) {

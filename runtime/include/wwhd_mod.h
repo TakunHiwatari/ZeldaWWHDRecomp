@@ -6,11 +6,7 @@
 extern "C" {
 #endif
 #define WWHD_MOD_ABI_VERSION 1
-#if defined(_WIN32)
-#define WWHD_MOD_EXPORT __declspec(dllexport)
-#else
 #define WWHD_MOD_EXPORT __attribute__((visibility("default")))
-#endif
 typedef struct WWHDModHostV1 {
     uint32_t size, abi_version;
     void* context;

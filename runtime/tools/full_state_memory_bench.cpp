@@ -18,11 +18,7 @@ constexpr size_t kPresentBytes = 256 * kMiB;
 uint64_t peak_bytes() {
     rusage usage{};
     if (getrusage(RUSAGE_SELF, &usage)) throw std::runtime_error("getrusage failed");
-#ifdef __APPLE__
-    return uint64_t(usage.ru_maxrss);
-#else
     return uint64_t(usage.ru_maxrss) * 1024;
-#endif
 }
 void fill_synthetic(std::vector<uint8_t>& memory) {
     for (size_t i = 0; i < 192 * kMiB; ++i) memory[i] = uint8_t(1 + (i & 31));

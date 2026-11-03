@@ -54,12 +54,6 @@
 #include <string>
 #include <vector>
 
-#ifdef _WIN32
-#include <windows.h>
-#include <shellapi.h>
-#include <fcntl.h>
-#include <io.h>
-#endif
 
 namespace fs = std::filesystem;
 using namespace wudcrypto;
@@ -602,20 +596,7 @@ int run_archive(const std::string& cmd, const fs::path& path, const std::string&
 
 std::vector<std::string> get_args(int argc, char** argv) {
     std::vector<std::string> a;
-#ifdef _WIN32
-    (void)argc, (void)argv;
-    int n = 0;
-    LPWSTR* w = CommandLineToArgvW(GetCommandLineW(), &n);
-    for (int i = 0; i < n; i++) {
-        int len = WideCharToMultiByte(CP_UTF8, 0, w[i], -1, nullptr, 0, nullptr, nullptr);
-        std::string s(len > 0 ? len - 1 : 0, '\0');
-        if (len > 1) WideCharToMultiByte(CP_UTF8, 0, w[i], -1, s.data(), len, nullptr, nullptr);
-        a.push_back(s);
-    }
-    LocalFree(w);
-#else
     for (int i = 0; i < argc; i++) a.push_back(argv[i]);
-#endif
     return a;
 }
 
@@ -763,10 +744,6 @@ int run(const std::vector<std::string>& args) {
 }  // namespace
 
 int main(int argc, char** argv) {
-#ifdef _WIN32
-    // info/list/--progress output is read by the setup: plain \n line endings on every platform
-    _setmode(_fileno(stdout), _O_BINARY);
-#endif
     try {
         return run(get_args(argc, argv));
     } catch (const Fail& f) {

@@ -11,11 +11,7 @@
 #include <mutex>
 #include <string_view>
 #include <thread>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 extern "C" void hook_027F4D5C(Cpu*);
 // model_probe.cpp asks frame interpolation to save a kept actor's model matrices first (interp.cpp)
 namespace interp { void model_calc_before(uint32_t) {} }
@@ -24,18 +20,10 @@ namespace {
 std::atomic<unsigned> original_calls{},logs{};
 std::mutex gate;std::condition_variable changed;bool block_log=false,in_log=false,release_log=false;
 void option(const char*value){
-#ifdef _WIN32
- assert(_putenv_s("WWHD_PROBE_MODEL",value?value:"")==0);
-#else
  assert(value?setenv("WWHD_PROBE_MODEL",value,1)==0:unsetenv("WWHD_PROBE_MODEL")==0);
-#endif
 }
 void map_memory(){
-#ifdef _WIN32
- assert(VirtualAlloc(PPC_MEM_BASE,0x10000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE)==PPC_MEM_BASE);
-#else
  assert(mmap(PPC_MEM_BASE,0x10000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON|MAP_FIXED,-1,0)==PPC_MEM_BASE);
-#endif
  std::memset(PPC_MEM_BASE,0,0x10000);
 }
 }

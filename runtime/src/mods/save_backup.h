@@ -49,11 +49,7 @@ struct Info {
     std::string when() const {  // local time, for display
         std::time_t t = std::time_t(created);
         std::tm tm{};
-#ifdef _WIN32
-        localtime_s(&tm, &t);
-#else
         localtime_r(&t, &tm);
-#endif
         char text[32];
         std::strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S", &tm);
         return text;
@@ -354,11 +350,7 @@ private:
     static bool valid_name(const std::string& name) { return valid_id(name) && name.size() <= 128; }
     static std::string stamp(std::time_t t) {
         std::tm tm{};
-#ifdef _WIN32
-        localtime_s(&tm, &t);
-#else
         localtime_r(&t, &tm);
-#endif
         char text[32];
         std::strftime(text, sizeof text, "%Y-%m-%d_%H-%M-%S", &tm);
         return text;

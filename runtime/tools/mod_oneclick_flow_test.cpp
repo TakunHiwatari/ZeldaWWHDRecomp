@@ -69,11 +69,7 @@ void ext_tabs_for_test(int& area) {
     ext::add_tab({"test-extra","Extra",[]{ImGui::TextUnformatted("Extra");ImGui::Button("Go");},nullptr},"controls");
 }
 void set_env(const char* key,const std::string& value) {
-#ifdef _WIN32
-    _putenv_s(key,value.c_str());
-#else
     setenv(key,value.c_str(),1);
-#endif
 }
 }
 int main(int argc,char** argv) {

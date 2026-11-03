@@ -7,22 +7,14 @@
 #include <cstring>
 #include <map>
 #include <array>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace {
 using namespace story_enemy_projectiles;
 constexpr uint32_t Arena=0x60020000,Link=0x20000000,Enemy=0x20010000,Projectile=0x20100000;
 std::map<uint32_t,void(*)(Cpu*)> hooks;Kind next_kind=Kind::Arrow;uint32_t next_actor=Projectile,next_pid=500;unsigned calls=0;bool fake_bad=false,replace_failure=false;
 void map(uint32_t a,uint32_t n){
-#ifdef _WIN32
-assert(VirtualAlloc(mem::ptr(a),n,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
 assert(mmap(mem::ptr(a),n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
 }
 uint32_t bomb_word=0;  // a bomb made in another state (Link's own is in state 1 when his item creation returns)
 void projectile(Kind k,uint32_t a,uint32_t pid){auto&d=descriptor(k);std::memset(mem::ptr(a),0,d.bytes);st32(a+4,pid);st16(a+0xE,d.profile);st32(a+0xB0,d.parameters);if(k==Kind::Bomb&&bomb_word)st32(a+0xB0,bomb_word);st32(a+0x2E8,0xFFFFFFFF);st32(a+d.object+0x44,a+d.stts);st32(a+d.stts+0xC,a);st32(a+d.stts+0x10,pid);st32(a+d.object+0x10,k==Kind::Arrow?0x4000:d.attack_type);st8(a+d.object+0x14,k==Kind::Arrow?2:d.power);if(fake_bad)st32(a+d.stts+0xC,Enemy);}

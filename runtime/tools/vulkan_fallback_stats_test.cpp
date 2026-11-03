@@ -16,11 +16,7 @@ uint64_t native_now_ns() { ++clockCalls; return nowValue; }
 using namespace gfxvk;
 namespace stats = gfxvk::fallback_stats;
 static void env(const std::string& value) {
-#ifdef _WIN32
-    assert(_putenv_s("WWHD_VK_FALLBACK_STATS",value.c_str())==0);
-#else
     assert(setenv("WWHD_VK_FALLBACK_STATS",value.c_str(),1)==0);
-#endif
 }
 static std::string contents(const fs::path& p) {
     std::ifstream in(p,std::ios::binary);assert(in.good());

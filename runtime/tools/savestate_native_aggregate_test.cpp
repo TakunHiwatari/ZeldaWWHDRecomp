@@ -13,7 +13,6 @@
 #include <cstdint>
 #include <utility>
 #include <memory>
-#ifndef _WIN32
 #include <sys/wait.h>
 #include <unistd.h>
 #include <string>
@@ -22,7 +21,6 @@
 #include <cstdint>
 #include <utility>
 #include <memory>
-#endif
 // Protocol-only stand-in. This target does not link the real Stage group and
 // cannot create resource, lease, restore or native admission authority.
 namespace story_native_stage_restore_group {
@@ -96,12 +94,10 @@ static void group_protocol(){
   }
   assert(!x.a.held&&!x.b.held&&!x.c.held);if(fault==1||fault==2||fault==3||fault==5)assert(!x.aggregate->begin_save());
  }
-#ifndef _WIN32
  const auto pid=fork();assert(pid>=0);if(pid==0){std::set_terminate([]{std::_Exit(84);});Fixture x;
   auto group=std::make_shared<Group>(x.events);x.aggregate=G::Aggregate::create(x.children,x.why,[&](const G::SavedView&){return G::Aggregate::LoadGroup{group,&Group::close,{},nullptr};});
   auto hold=x.aggregate->begin_load(x.view());assert(hold);std::thread wrong([h=std::move(hold)]()mutable{h.reset();});wrong.join();std::_Exit(1);
  }int status=0;assert(waitpid(pid,&status,0)==pid&&WIFEXITED(status)&&WEXITSTATUS(status)==84);
-#endif
 }
 static void owner_protocol(){
  for(unsigned fault=0;fault<7;++fault){Fixture x;auto group=std::make_shared<Group>(x.events);auto owner=std::make_shared<Owner>(x.events);
@@ -183,7 +179,5 @@ int main(){group_protocol();owner_protocol();finished_protocol();
  for(bool throwing:{false,true}){Fixture x;x.b.fail=!throwing;x.b.throws=throwing;assert(!x.aggregate->begin_progress_load()&&x.a.revoked&&x.b.revoked&&x.c.revoked);assert((x.events==std::vector<int>{301,302,303,-3,-1}));assert(!x.a.held&&!x.c.held&&!x.aggregate->begin_save());}
  {Fixture x;auto progress=x.aggregate->begin_progress_load();assert(progress&&x.all_held());progress.reset();assert(x.a.revoked&&x.b.revoked&&x.c.revoked);}
  {Fixture x;auto load=x.aggregate->begin_load(x.view());x.a.during_finish=[&]{load.reset();assert(x.all_held());};x.b.during_finish=x.c.during_finish=[&]{assert(x.all_held());};assert(x.aggregate->finish_load(x.view()));assert(!x.a.held&&!x.b.held&&!x.c.held);assert((x.events==std::vector<int>{201,202,203,401,402,403,-3,-2,-1}));}
-#ifndef _WIN32
  const auto pid=fork();assert(pid>=0);if(pid==0){std::set_terminate([]{std::_Exit(83);});Fixture x;auto hold=x.aggregate->begin_save();std::thread wrong([h=std::move(hold)]()mutable{h.reset();});wrong.join();std::_Exit(1);}int status=0;assert(waitpid(pid,&status,0)==pid&&WIFEXITED(status)&&WEXITSTATUS(status)==83);
-#endif
 }

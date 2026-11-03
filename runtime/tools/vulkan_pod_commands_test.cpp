@@ -9,10 +9,8 @@
 #include <limits>
 #include <stdexcept>
 #include <type_traits>
-#if defined(__APPLE__) || defined(__linux__)
 #include <sys/mman.h>
 #include <unistd.h>
-#endif
 namespace gfxvk {
 #define DEFINE(name) PFN_##name name = nullptr;
 WWHD_VK_DEVICE_FUNCTIONS(DEFINE)
@@ -422,7 +420,6 @@ int main() {
   assert(reject.snapshot() == before);
   // Inaccessible nested inputs prove budget rejection occurs before chain
   // reads.
-#if defined(__APPLE__) || defined(__linux__)
   const size_t pageSize = size_t(sysconf(_SC_PAGESIZE));
   void *inaccessible =
       mmap(nullptr, pageSize, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -491,7 +488,6 @@ int main() {
                                         unreadImage));
   assert(overflow.empty());
   assert(munmap(inaccessible, pageSize) == 0);
-#endif
   variablePayloadAndLateChainRegressions();
   PodCommands failing;
   assert(failing.submit({}, {}, cmd, handle<VkFence>(6)));

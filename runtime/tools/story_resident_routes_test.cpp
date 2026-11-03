@@ -16,11 +16,7 @@
 #include "mods/story_resident_walk_clip.h"
 #include "guest_addr.h"
 #include "runtime.h"
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 std::vector<std::string> logged;
 void log_msg(const char* format, ...) {
@@ -37,14 +33,7 @@ namespace route = story_resident_route;
 namespace routes = story_resident_routes;
 constexpr uint32_t kArena = 0x20000000, kRecords = 0x60100000, kActor = kArena + 0x4000, kOther = kArena + 0x8000, kDat = kArena + 0xC000, kRetailRoute = kArena + 0xE000;
 void map_guest(uint32_t at, uint32_t size) {
-#ifdef _WIN32
-    if (!VirtualAlloc(mem::ptr(at), size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) {
-        assert(VirtualFree(mem::ptr(at), size, MEM_DECOMMIT));
-        assert(VirtualAlloc(mem::ptr(at), size, MEM_COMMIT, PAGE_READWRITE));
-    }
-#else
     assert(mmap(mem::ptr(at), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != MAP_FAILED);
-#endif
 }
 float f(uint32_t a) { return u32_as_f32(ld32(a)); }
 void sf(uint32_t a, float v) { st32(a, f32_as_u32(v)); }

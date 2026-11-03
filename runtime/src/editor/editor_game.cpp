@@ -586,11 +586,7 @@ std::vector<uint8_t> g_story_before;  // game thread
 fs::path editor_dir() { return fs::path(ss::states_dir()) / "editor-test"; }
 // the environment of this process and the one it starts (Restart and return)
 void set_env(const char* name, const std::string& value) {
-#ifdef _WIN32
-    _putenv_s(name, value.c_str());
-#else
     setenv(name, value.c_str(), 1);
-#endif
 }
 
 std::string safe(const std::string& id) {

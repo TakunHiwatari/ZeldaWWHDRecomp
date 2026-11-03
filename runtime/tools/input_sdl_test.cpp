@@ -103,11 +103,7 @@ namespace screenshot { bool key_down(int code){for(int k:input_map::current().ke
 // The runtime reads the C runtime's environment (getenv). On Windows SDL_setenv_unsafe only
 // changes the Win32 environment block, which the CRT copy does not see.
 static void set_env(const char* name,const char* value){
-#ifdef _WIN32
- _putenv_s(name,value?value:"");
-#else
  if(value)setenv(name,value,1);else unsetenv(name);
-#endif
 }
 static int menu_matrix(){
  menuMatrix=true;

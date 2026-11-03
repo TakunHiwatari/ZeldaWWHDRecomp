@@ -88,11 +88,7 @@ PFN_vkMergePipelineCaches vkMergePipelineCaches = merge_cache;
 int main() {
   const auto tracePath = std::filesystem::temp_directory_path() /
       ("wwhd-demand-test-" + std::to_string(stutter::now()) + ".csv");
-#ifdef _WIN32
-  _putenv_s("WWHD_VK_STUTTER_TRACE", tracePath.string().c_str());
-#else
   setenv("WWHD_VK_STUTTER_TRACE", tracePath.string().c_str(), 1);
-#endif
   std::atexit([] { assert(creates == destroys); });
 
   start_pipeline_demand(handle<VkDevice>(1), {});

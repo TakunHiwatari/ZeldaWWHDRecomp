@@ -6,14 +6,11 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
-#ifndef _WIN32
 #include <unistd.h>
-#endif
 
 namespace fs = std::filesystem;
 
 int main() {
-#ifndef _WIN32
     const fs::path dir = fs::temp_directory_path() / ("wwhd-appimage-notice-" + std::to_string(::getpid()));
     fs::remove_all(dir);
     fs::create_directories(dir);
@@ -29,7 +26,6 @@ int main() {
                              "to Wind Waker [HD].AppImage.home (see the changelog) to keep your saves and settings.";
     assert(appimage::legacy_data_notice(image.c_str()) == want);
     fs::remove_all(dir);
-#endif
     std::puts("appimage notice: ok");
     return 0;
 }

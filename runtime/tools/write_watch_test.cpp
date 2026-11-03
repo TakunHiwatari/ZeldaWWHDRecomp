@@ -16,11 +16,7 @@
 #include <thread>
 #include <vector>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 
 static uint8_t* g_mem;
 constexpr uint64_t kSize = 64ull << 20;
@@ -57,12 +53,8 @@ struct Tex {
 };
 
 int main() {
-#ifdef _WIN32
-    g_mem = (uint8_t*)VirtualAlloc(nullptr, kSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
     g_mem = (uint8_t*)mmap(nullptr, kSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (g_mem == (uint8_t*)MAP_FAILED) g_mem = nullptr;
-#endif
     assert(g_mem);
     assert(wwatch::init(g_mem, kSize) && wwatch::active());
     for (uint64_t i = 0; i < kSize; i++) g_mem[i] = (uint8_t)(i * 7);
@@ -128,14 +120,12 @@ int main() {
     assert(f && fwrite(payload.data(), 1, payload.size(), f) == payload.size());
     fclose(f);
     t.check();
-#ifndef _WIN32
     f = fopen(path.string().c_str(), "rb");
     setvbuf(f, nullptr, _IONBF, 0);  // read(2) straight into the protected page
     size_t got = fread(g_mem + t.base, 1, payload.size(), f);
     fclose(f);
     assert(got < payload.size());  // EFAULT: why the bracket is needed
     if (t.changed()) t.check();
-#endif
     {
         f = fopen(path.string().c_str(), "rb");
         setvbuf(f, nullptr, _IONBF, 0);

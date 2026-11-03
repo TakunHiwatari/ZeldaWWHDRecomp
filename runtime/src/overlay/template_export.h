@@ -33,11 +33,7 @@ inline bool locate(std::vector<std::string>& python, fs::path& script) {
         if (!fs::is_regular_file(script)) return false;
         if (python.empty()) {
             const auto bundled = tools / "python" / "python.exe";
-#ifdef _WIN32
-            python = {fs::is_regular_file(bundled) ? bundled.string() : std::string("python")};
-#else
             python = {"python3"};
-#endif
         }
         return true;
     };

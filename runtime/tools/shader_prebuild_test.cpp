@@ -38,25 +38,14 @@ int main(int argc, char** argv) {
     const auto testRoot = fs::temp_directory_path() / ("wwhd-prebuild-test-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     auto temporary = testRoot;
-#ifndef _WIN32
     // Literal backslashes on POSIX exercise Windows-style JSON paths in the
     // entire activation/migration flow, rather than only a serializer fixture.
     temporary /= R"(a\tmp\retry\vulkan\failed\100%shader)";
-#endif
-#ifdef _WIN32
-    _putenv_s("WWHD_USER_DIR", temporary.string().c_str());
-    _putenv_s("WWHD_HEADSTART", "");
-#else
     setenv("WWHD_USER_DIR", temporary.string().c_str(), 1);
     unsetenv("WWHD_HEADSTART");
-#endif
     const auto package = temporary / "package", game = temporary / "game";
     auto env = [](const char* name, const char* value = nullptr) {
-#ifdef _WIN32
-        _putenv_s(name, value ? value : "");
-#else
         if(value) setenv(name,value,1); else unsetenv(name);
-#endif
     };
     auto clear_live = [&] {
         for(auto name : {"WWHD_SHADER_CACHE","WWHD_VK_SHADER_CACHE","WWHD_VK_PIPELINE_CACHE","WWHD_VK_PIPELINE_CACHE_DIR"}) env(name);
@@ -124,9 +113,6 @@ int main(int argc, char** argv) {
     assert(bytes(legacy/(pipeline+".recipes"))=="legacy recipe bytes");
     assert(bytes(legacy/"vulkan-shaders/spirv.bin")=="legacy SPIR-V bytes");
     assert(bytes(metal)=="legacy Metal bytes");
-#ifdef __APPLE__
-    assert(bytes(fs::u8path(getenv("WWHD_SHADER_CACHE")))=="legacy Metal bytes");
-#endif
     assert(!fs::exists(live/"vulkan-invalid.bin"));
     // device caches under the current short name (issue #144) are recognised too
     assert(shaderprebuild::legacy_pipeline_filename("vk-0123456789ab.bin"));
@@ -216,11 +202,7 @@ int main(int argc, char** argv) {
     assert(!shaderprebuild::identity_matches(active, game, "vulkan"));
     write(package / "tools/installer/shader_prebuild.py", "synthetic helper fixture");
     fs::remove(externalTemplate);
-#ifdef _WIN32
-    _putenv_s("WWHD_HEADSTART", "");
-#else
     unsetenv("WWHD_HEADSTART");
-#endif
     clear_live();
     assert(!shaderprebuild::activate(game, "vulkan")); assert_live();
     assert(!fs::exists(shaderprebuild::root() / "unexpected-spawn"));
@@ -246,11 +228,7 @@ int main(int argc, char** argv) {
     active["launch"]["game"]["code/test.rpx"] = shaderprebuild::metadata(game / "code/test.rpx");
     active["generation"] = "generation-test"; active["status"] = "warm_pending";
     json(shaderprebuild::root() / "active.json", active);
-#ifdef _WIN32
-    _putenv_s("WWHD_HEADSTART", "");
-#else
     unsetenv("WWHD_HEADSTART");
-#endif
     shaderprebuild::resultPath = (temporary / "job/result.json").string();
     // Deliberate cancellation survives a pending generation, but rebuild wins.
     fs::remove(shaderprebuild::root() / "rebuild.request");

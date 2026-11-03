@@ -10,11 +10,7 @@
 #include <vector>
 // Synthetic guest memory tests the real W0 integration, not game physics.
 #include "mods/story_world_collision_proof.h"
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 using namespace story_world_collision::proof;
 namespace {
@@ -46,11 +42,7 @@ int main(int argc,char**argv){
         for(const auto&a:actors)assert(a.stage=="sea"&&a.room==12&&a.kind=="mod"&&!a.combat_enabled&&!a.carry_enabled);
     }
 
-#ifdef _WIN32
-    assert(VirtualAlloc(mem::ptr(Arena),Bytes,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
     assert(mmap(mem::ptr(Arena),Bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
     st32(Heap+0xC,Vtable);st32(Vtable+0x74,0x02000010);st32(Actor+4,17);st8(Actor+0x326,11);
     for(unsigned r=0;r<3;++r)st32(Actor+0x56C+(r*4+r)*4,f32_as_u32(1));
     st32(Actor+0x314,f32_as_u32(4000));st32(Actor+0x31C,f32_as_u32(-200000));

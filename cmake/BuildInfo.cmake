@@ -6,7 +6,7 @@
 #   else from the newest v* tag: "v0.2.5" on the tagged commit, "v0.2.5+3" three commits after it,
 #   "dev" without git or tags (a source archive)
 # commit:  the short commit hash, "-dirty" with uncommitted changes to tracked files, "unknown" without git
-# variant: VARIANT ("decomp" for the decomp build, WWHD_DECOMP; empty for the normal build)
+# variant: VARIANT (empty for the normal build)
 set(version "${VERSION}")
 set(commit "unknown")
 find_package(Git QUIET)

@@ -20,9 +20,7 @@
 #include <string>
 #include <vector>
 
-#ifndef _WIN32
 #include <sys/wait.h>
-#endif
 
 namespace fs = std::filesystem;
 
@@ -66,12 +64,8 @@ static std::string read_text(const fs::path& p) {
 static std::string q(const fs::path& p) { return "\"" + p.string() + "\""; }
 
 static int run(const std::string& cmd) {
-#ifdef _WIN32
-    return system(("\"" + cmd + "\"").c_str());  // cmd.exe /c strips one level of outer quotes
-#else
     int r = system(cmd.c_str());
     return WIFEXITED(r) ? WEXITSTATUS(r) : 99;
-#endif
 }
 
 static void put_be(std::vector<uint8_t>& b, size_t off, uint64_t v, int n) {

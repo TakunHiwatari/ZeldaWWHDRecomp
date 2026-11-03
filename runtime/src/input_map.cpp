@@ -173,11 +173,7 @@ const char* reserved_key(int code) {
 static const ShortcutInfo kShortcuts[kShortcutCount] = {
     {"Settings", "Settings", "General", {kVK_Escape}, {kVK_F1}, kPadHome},
     {"Fullscreen", "Full screen", "General",
-#if defined(__APPLE__) && !defined(WWHD_SDL_HOST)
-     {kVK_ANSI_F, kModSuper}, {kVK_ANSI_F, kModCtrl | kModSuper}},
-#else
      {kVK_F11}, {kVK_Return, kModAlt}},
-#endif
     {"Screenshot", "Screenshot", "General", {kVK_F10}, {}},
     {"Save1", "Save state 1", "Save states", {kVK_F1, kModShift}, {}},
     {"Save2", "Save state 2", "Save states", {kVK_F2, kModShift}, {}},

@@ -2,12 +2,7 @@
 #include "runtime.h"
 #include "input.h"
 #include "motion/motion.h"
-#ifdef _WIN32
-#define NOMINMAX
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -35,13 +30,7 @@ extern "C" void imp_padscore_KPADReadEx(Cpu*);
 
 int main(){
  constexpr uint32_t at=0x10000,err=0x10200;
-#ifdef _WIN32
- void* memory=VirtualAlloc(PPC_MEM_BASE,0x20000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
- assert(memory==PPC_MEM_BASE);
- memory=PPC_MEM_BASE+at;
-#else
  void* memory=mmap(PPC_MEM_BASE+at,0x1000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON|MAP_FIXED,-1,0);
-#endif
  assert(memory==PPC_MEM_BASE+at);
  auto read=[&](bool kpad){Cpu c{};c.r[3]=0;c.r[4]=at;c.r[5]=1;c.r[6]=err;
   (kpad?imp_padscore_KPADReadEx:imp_vpad_VPADRead)(&c);assert(c.r[3]==1&&ld32(err)==0);};
@@ -85,10 +74,6 @@ int main(){
  pro=false;held=true;read(true);assert(ld8(at+0x5C)==31&&ld32(at+0x60)==0&&ldf32(at+0x70)==0);
  read(false);assert(ld32(at)&0x100);
  held=false;{Cpu c{};c.r[3]=0;c.r[4]=at;c.r[5]=1;c.r[6]=err;imp_padscore_KPADReadEx(&c);assert(c.r[3]==0);}
-#ifdef _WIN32
- VirtualFree(PPC_MEM_BASE,0,MEM_RELEASE);
-#else
  munmap(memory,0x1000);
-#endif
  puts("pad_delivery_test passed");
 }

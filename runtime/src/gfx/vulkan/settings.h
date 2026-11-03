@@ -39,9 +39,5 @@ int effective_present_mode();
 uint64_t present_acquire_timeout(bool secondary);
 // Returns true for reserved graphics keys, including unavailable effects.
 bool graphics_hotkey(char key, bool activate);
-#ifdef __APPLE__
-void install_graphics_menu(SDL_Window* window);
-#else
 inline void install_graphics_menu(SDL_Window*) {}
-#endif
 }

@@ -15,11 +15,7 @@
 #include <set>
 #include <stdexcept>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
-#endif
 void log_msg(const char*,...){}
 namespace {
 constexpr uint32_t Actor=0x20000000,Second=Actor+0x2000,Retail=Actor+0x4000,Arena=0x60000000,Bokoblin=Actor+0x6000,Moblin=Actor+0xA000;
@@ -31,11 +27,7 @@ unsigned calls=0,claims=0,creates=0,deletes=0,drops=0,marker_sequence=0;bool ter
 std::set<uint32_t> mapped_blocks;
 void map_memory(uint32_t a,uint32_t n){assert(!(a&0xFFFFu)&&n&&!(n&0xFFFFu));
  for(uint32_t b=a;b-a<n;b+=0x10000u){if(!mapped_blocks.insert(b).second)continue;
-#ifdef _WIN32
-  assert(VirtualAlloc(mem::ptr(b),0x10000u,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
-#else
   assert(mmap(mem::ptr(b),0x10000u,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=MAP_FAILED);
-#endif
  }
 }
 void call_hook(Cpu*c,uint32_t f,uint32_t a){Cpu nested=*c;nested.r[3]=a;hooks.at(f)(&nested);}

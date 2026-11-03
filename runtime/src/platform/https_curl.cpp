@@ -24,10 +24,6 @@ struct Curl {
     }
     Curl() {
         library=dlopen("libcurl.so.4",RTLD_NOW|RTLD_LOCAL);
-#ifdef __APPLE__
-        // Allows the same transport to be exercised by developer tests on macOS.
-        if(!library)library=dlopen("/usr/lib/libcurl.4.dylib",RTLD_NOW|RTLD_LOCAL);
-#endif
         if(!library)exception_report::raise("HTTPS downloads need the system libcurl4 package");
         try {
             global_init=symbol<decltype(global_init)>("curl_global_init");

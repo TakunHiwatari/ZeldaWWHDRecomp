@@ -20,9 +20,6 @@
 #include <cstdint>
 #include <utility>
 #include <string_view>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/mman.h>
 #include <cstdlib>
 #include <string>
@@ -30,7 +27,6 @@
 #include <cstdint>
 #include <utility>
 #include <string_view>
-#endif
 void log_msg(const char*,...){}
 namespace {
 constexpr uint32_t kArena=0x20000000,kPlay=kArena,kCamera=kArena+0x10000,kManager=kArena+0x20000,kScratch=kArena+0x30000,kActor=kArena+0x40000;
@@ -42,11 +38,7 @@ unsigned particle_calls=0;bool particle_accept=true,particle_identity=true;story
 uint32_t pad_buttons=0;void(*trim_hook)(Cpu*)=nullptr;bool armed=false;unsigned message_status=0,close_ticks=0,reset_calls=0;float fade_rate=0;bool admit_ok=true,advance_close=true;
 std::vector<unsigned> mode_calls;
 void* map(uint32_t at,uint32_t bytes){
-#ifdef _WIN32
-return VirtualAlloc(mem::ptr(at),bytes,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
-#else
 return mmap(mem::ptr(at),bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0);
-#endif
 }
 void sound(Cpu*,const char*){++sounds;}
 uint32_t game_call(Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){
