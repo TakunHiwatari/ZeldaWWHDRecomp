@@ -8,8 +8,8 @@ The port has no GamePad, so it turns a **virtual GamePad** with one of these sou
 |---|---|
 | Off (default) | the GamePad lies still: no gyro aiming, as before |
 | Device gyro (phone/tablet) | the Android device’s own gyroscope and accelerometer; rotates with the displayed screen, works with touch or a controller |
-| Controller gyro | the gyro and accelerometer of a DualSense, DualShock 4, Switch Pro, Joy-Con, Steam Deck / Steam Controller and other controllers SDL3 reads (the macOS app uses GameController.framework: DualSense, DualShock 4, Switch Pro, Joy-Con) |
-| Cemuhook (DSU) | a Cemuhook motion server over UDP: DS4Windows, BetterJoy, SteamDeckGyroDSU, phone apps. Default 127.0.0.1, port 26760, slot 1 |
+| Controller gyro | the gyro and accelerometer of a DualSense, DualShock 4, Switch Pro, Joy-Con, Steam Deck / Steam Controller and other controllers SDL3 reads |
+| Cemuhook (DSU) | a Cemuhook motion server over UDP: SteamDeckGyroDSU, phone apps. Default 127.0.0.1, port 26760, slot 1 |
 | Mouse | mouse movement turns the GamePad while the game aims; made for Steam Input's "gyro to mouse" output, works with a plain mouse too |
 
 It works with both controller choices (Input → **Wii U GamePad** or **Wii U Pro Controller**, issue #71).
@@ -44,8 +44,7 @@ Settings overlay (F1) → **Controls** → **Gyro…**:
   learnt anew. (The view itself never needs recentering: the game only follows the motion. The
   binding is saved under its old name, `gyro.recenterPad` / `gyro.recenterKey`.)
 
-Everything is saved with the other settings (`gyro.*` in `settings.ini`, or `display.plist` on
-the macOS app). The game's own **Options → Gyro** switch (on by default in the game) still decides
+Everything is saved with the other settings (`gyro.*` in `settings.ini`). The game's own **Options → Gyro** switch (on by default in the game) still decides
 whether the game uses the motion, and the game ignores the motion while the right stick is pushed
 (outside a 0.1 dead zone; a drifting stick does that too, see Troubleshooting).
 
@@ -120,8 +119,7 @@ recalibrate on return. The status line reports unavailable sensors.
   Controller's right stick) and its per-frame calibration. With the source off nothing changes.
 - Hosts: `platform/input_sdl.cpp` (SDL3 sensors, on only for the controller source; a watchdog turns a
   controller's sensors off and on again when they stay silent for 2 s while the game window has the
-  focus), `gfx/input.mm` (GameController.framework, macOS 11+; sensors that the system switched off
-  are switched on again), `platform/mouse_sdl.cpp` and `mods/mouse.mm` (mouse).
+  focus) and `platform/mouse_sdl.cpp` (mouse).
 
 ## Troubleshooting
 
@@ -134,7 +132,7 @@ recalibrate on return. The status line reports unavailable sensors.
   The Gyro window shows the same.
 - **More detail:** `WWHD_GYRO_LOG=1` logs, twice a second and for every source, the raw gyro and
   accelerometer samples, the sample rate, the bias, the gravity direction and the aim, plus what the
-  virtual GamePad gets; on the macOS app also the raw GameController values.
+  virtual GamePad gets.
 
 Debug: `WWHD_TEST_GYRO=from-to:yaw:pitch,...` turns the virtual GamePad by yaw / pitch degrees per
 second during game-time seconds (any source, also off; no sensitivity; game time, so it does not
@@ -150,13 +148,11 @@ controllers. Please report (with the log) if something is off:
    draw the bow. In **Player space**, turning the controller right turns the view right and tilting
    its top up looks up, however you hold it; rolling does nothing. **Yaw** and **Roll** as described
    above. With the controller on a desk the view must stay still after a second (bias calibration).
-2. Same on the **macOS app** (GameController.framework, a different axis mapping:
-   `WWHD_GYRO_LOG=1` logs the raw values).
-3. **Steam Deck** (SDL) and **Joy-Con** pairs.
-4. **Cemuhook**: DS4Windows or BetterJoy with the server on, source Cemuhook; the Gyro window shows
+2. **Steam Deck** (SDL) and **Joy-Con** pairs.
+3. **Cemuhook**: a DSU server (e.g. SteamDeckGyroDSU) running, source Cemuhook; the Gyro window shows
    "receiving motion". Stop the server: the game must keep running smoothly. Android needs network
    permission for this, which the app does not ask for yet.
-5. **Steam Input gyro to mouse**: source Mouse; in first person the pointer is captured and the
+4. **Steam Input gyro to mouse**: source Mouse; in first person the pointer is captured and the
    controller's gyro turns the view; after leaving first person the pointer is free again.
 6. **Pro Controller mode** (Input → Wii U Pro Controller): the same, with the game's Pro Controller
    controls.

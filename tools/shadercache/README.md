@@ -16,7 +16,7 @@ The workflow keeps its temporary SSH key private and removes it even when a step
 ## Contributing your shader template (players, issue #177)
 
 The game records every shader state and pipeline it builds in your own caches
-(`shader-prebuild/live/`: `shaders.bin` with Metal, `*.bin.recipes` with Vulkan). Those caches contain
+(`shader-prebuild/live/`: the `*.bin.recipes` files). Those caches contain
 game-derived shader code and stay on your computer. **Export** turns them into a code-free template
 (`my-template.bin`: program hashes, register values and typed pipeline settings only) that you can attach
 to [issue #177](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/issues/177); merged templates
@@ -29,15 +29,12 @@ From a terminal, in the release folder (the folder with `tools/`):
 
 | System | Command |
 | --- | --- |
-| Windows (PowerShell or Command Prompt) | `tools\python\python.exe tools\shaderprep.py export` |
-| macOS | `python3 tools/shaderprep.py export` |
 | Linux (release folder) | `python3 tools/shaderprep.py export` |
 | Linux AppImage | `./WindWakerHD-*.AppImage --appimage-extract 'tools/*'` then `python3 squashfs-root/tools/shaderprep.py export ~/my-template.bin` (then delete `squashfs-root`) |
 
 `export` finds your caches by itself: a portable release's `data/user/shader-prebuild/live`, otherwise
-the per-user folder (`~/Library/Application Support/WWHD`, `%APPDATA%\WWHD`, `~/.config/wwhd` or
-`$XDG_CONFIG_HOME/wwhd`, `WWHD_USER_DIR`), and the older locations (`~/Library/Caches/wwhd/shaders.bin`,
-`<settings>/shadercache/`). Point it elsewhere with `--from FOLDER` (for example an AppImage
+the per-user folder (`~/.config/wwhd` or `$XDG_CONFIG_HOME/wwhd`, `WWHD_USER_DIR`), and the older
+location `<settings>/shadercache/`. Point it elsewhere with `--from FOLDER` (for example an AppImage
 `<AppImage>.data/config/wwhd`). It writes `my-template.bin` in the release folder unless you name the
 output file. It prints how many states and pipelines it found and for which renderer, skips (and counts)
 any damaged records, and refuses to write anything that fails the release guard's code-free check. It
@@ -66,43 +63,30 @@ Use Python 3. The archive decoder builds a small local C helper with Clang/GCC (
 or uses a Python fallback. Recordings carry game-derived programs; keep them and generated headstarts
 out of commits, uploads and reports. Only independently guarded code-free templates may be packaged.
 
-Windows (PowerShell, from the repository root):
-
-```powershell
-$env:WWHD_RENDERER_RUNTIME = "vulkan"
-$env:WWHD_VK_RECIPE_RECORD = "$PWD\game\shadercache\vulkan-recorded.bin"
-.\build\cmake\wwhd.exe --game game
-Remove-Item Env:WWHD_VK_RECIPE_RECORD
-py -3 tools/shaderprep.py template game/shadercache/vulkan-recorded.bin game/shadercache/template.bin
-py -3 tools/shaderprep.py build game/shadercache/headstart.bin --template game/shadercache/template.bin --max 0
-.\build\cmake\wwhd.exe --game game --warm-shaders
-```
-
-Linux:
+From the repository root:
 
 ```sh
-WWHD_RENDERER_RUNTIME=vulkan \
 WWHD_VK_RECIPE_RECORD="$PWD/game/shadercache/vulkan-recorded.bin" \
-  ./build/cmake/wwhd --game game
+  ./build/linux/wwhd --game game
 python3 tools/shaderprep.py template game/shadercache/vulkan-recorded.bin game/shadercache/template.bin
 python3 tools/shaderprep.py build game/shadercache/headstart.bin --template game/shadercache/template.bin --max 0
-WWHD_RENDERER_RUNTIME=vulkan ./build/cmake/wwhd --game game --warm-shaders
+./build/linux/wwhd --game game --warm-shaders
 ```
 
 Play the scenes to cover and exit normally before conversion. Recording is opt-in and bounded to
 128 MiB; forced termination can lose the recording. Add `--merge game/shadercache/template.bin` to
 `template` to retain existing states. `--max 0` resolves known states only; `--no-pipelines` excludes
-pipeline recipes. Vulkan and Metal skip the other renderer's typed recipes.
+pipeline recipes. Vulkan skips recipes typed for the former Metal renderer.
 
 `WWHD_HEADSTART=<file>` selects a local built headstart (`0` disables it).
 `WWHD_VK_SHADER_CACHE=<directory>` selects SPIR-V storage; `WWHD_VK_PIPELINE_CACHE=<file>` selects the
 device cache. `WWHD_VK_PIPELINE_CACHE_DIR=<directory>` selects device-specific
-`vk-<12 hex digits>.bin` files (vendor, device and the driver's cache UUID hashed;
-short, so Windows paths stay short) and adjacent `.recipes` files; a cache under the earlier
+`vk-<12 hex digits>.bin` files (vendor, device and the driver's cache UUID hashed)
+and adjacent `.recipes` files; a cache under the earlier
 name `vulkan-<vendor>-<device>-<uuid>.bin` is renamed once. An explicit file override wins over
 the directory. Normal setup and runtime use
-`shader-prebuild/live/`. On first activation, old default Vulkan caches and the
-macOS Metal shader cache are copied there once without replacing existing files.
+`shader-prebuild/live/`. On first activation, old default Vulkan caches are copied
+there once without replacing existing files.
 Sources stay intact; copy errors are logged and do not prevent play.
 Never pass `spirv.bin` to `shaderprep.py template`: conversion requires the GX2 recording.
 `template`, `export` and `coverage` read player caches tolerantly: a damaged, truncated or

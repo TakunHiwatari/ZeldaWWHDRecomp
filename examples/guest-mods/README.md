@@ -25,10 +25,10 @@ example: two residents, a talk trigger, mandatory fallback steps and an experime
 native alternative. It needs no C build; the game plays an eligible `turn_camera`
 alternative itself when its readiness checks pass, and the fallback steps otherwise.
 
-Build (needs clang with the PowerPC target and ld.lld; on macOS `brew install llvm lld`):
+Build (needs clang with the PowerPC target and ld.lld; on Debian/Ubuntu `sudo apt install clang lld make`):
 
 ```sh
-make CLANG=/opt/homebrew/opt/llvm/bin/clang LLD=/opt/homebrew/opt/lld/bin/ld.lld
+make
 ```
 
 Each folder is then a package (`manifest.json` + `mod.elf`, plus any `assets/`).

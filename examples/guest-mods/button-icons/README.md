@@ -43,10 +43,10 @@ textures directly; that would require additional public picture-material layout
 and renderer integration. Overdraw keeps original art in the mod package and
 uses the supported HUD service.
 
-Local functional checks passed on USA and EUR, Metal and Vulkan, at 30 and
+Local functional checks passed on USA and EUR, Vulkan, at 30 and
 60 fps, with 300 consecutive captured TV frames per case. Representative 21:9
 placement, live preset transitions in both directions, Pause/resume and a paused
-full-state restore also passed. On USA/Metal, actual swimming and low-air gameplay
+full-state restore also passed. On USA, actual swimming and low-air gameplay
 hid B/X/Y/R while A remained visible; drowning faded all replacements to black.
 A synthetic ancestor-alpha check verified inherited fading. These checks do not
 prove moving-HUD smoothness or pixel equality across backends. NPC dialogue and
@@ -60,7 +60,7 @@ arguments. Use `--boot --keep-state` to create a state with this package first;
 full states from another guest-mod set restore that set's module data and are
 rejected by the checker. `--switch-after` selects the reload time in scenario seconds. The
 checker creates a second private controls JSON and applies it through the same
-live mapping setter as the Controls window; it does not overwrite the player's
+live mapping setter as the Controls tab; it does not overwrite the player's
 controls. A passing check requires both captured endpoint states, exactly one
 transition, and a successful reload. Reverse the layouts to check appearance.
 This checks preset changes, not contextual visibility or fades.

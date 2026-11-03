@@ -1,22 +1,22 @@
 # How this port works, and how it differs from emulating with Cemu
 
-Cemu and this port run the same game binary (`cking.rpx`) on a Mac. Cemu emulates the Wii U well
-enough to run the original code as if it were on the console. This port translates the game's code
-into a native macOS program ahead of time and replaces everything around it (operating system,
+Cemu and this port run the same game binary (`cking.rpx`). Cemu emulates the Wii U well enough to
+run the original code as if it were on the console. This port translates the game's code into a
+native Linux or Android program ahead of time and replaces everything around it (operating system,
 graphics, audio, input) with native implementations of the APIs the game calls.
 
 ## At a glance
 
 | | Cemu (emulator) | This port (static recompilation) |
 |---|---|---|
-| CPU code | PowerPC translated at run time (JIT/interpreter) | translated once, ahead of time, PowerPC → C → native ARM64 (`clang -O3`) |
+| CPU code | PowerPC translated at run time (JIT/interpreter) | translated once, ahead of time, PowerPC → C → native ARM64 or x86-64 (`clang -O3`) |
 | Scope | thousands of Wii U titles | one game; the recompiler output is specific to this binary |
 | Cafe OS | high-level emulation of the system libraries | high-level emulation of the libraries this game imports, as native code |
-| Graphics | GX2 writes PM4 command packets; an emulated GPU command processor parses them, tracks state, and renders via Vulkan/OpenGL/Metal | the GX2 API itself is implemented on Metal; no command packets, no command-processor emulation |
-| Shaders | Latte microcode → GLSL/SPIR-V/MSL (Cemu decompiler) | same decompiler (vendored), MSL only, persistent recipe cache |
+| Graphics | GX2 writes PM4 command packets; an emulated GPU command processor parses them, tracks state, and renders via Vulkan/OpenGL | the GX2 API itself is implemented on Vulkan; no command packets, no command-processor emulation |
+| Shaders | Latte microcode → GLSL/SPIR-V (Cemu decompiler) | same decompiler (vendored), GLSL → SPIR-V, persistent shader, pipeline and recipe caches |
 | Threads | emulated cores with a cycle-quantum scheduler on host fibers | each guest thread is a host thread; a per-core scheduler reproduces Cafe OS priority rules |
 | Memory | emulated address space | guest memory mapped at a fixed host address; loads/stores are byte-swapped host accesses |
-| Audio / input / text entry | emulated AX DSP + host audio; configurable controllers; ImGui keyboard | AX mixing to CoreAudio; keyboard + GameController as a GamePad; native macOS text field |
+| Audio / input / text entry | emulated AX DSP + host audio; configurable controllers; ImGui keyboard | AX mixing to SDL3 audio; keyboard + SDL3 game controllers as a GamePad; a text window in the settings overlay |
 | Distribution | emulator + your game dump | recompiled program + your game dump (game files are never redistributed) |
 
 ## The CPU: static recompilation
@@ -30,8 +30,9 @@ function (`build/gen/code_*.c`):
   `__restrict` so the C compiler can keep them in host registers.
 - **Control flow.** Branches become `goto`s, calls become C calls, and tail calls are guaranteed with
   `musttail`. Indirect branches go through a dispatch table indexed by guest address.
-- **Memory.** Guest address `ea` lives at `0x200000000000 + ea` on the host. Loads and stores are
-  plain memory accesses plus a byte swap (the Wii U is big-endian).
+- **Memory.** Guest address `ea` lives at a fixed host base plus `ea` (`PPC_MEM_BASE` in
+  `runtime/include/ppc.h`: 64 GiB on arm64, 32 TiB on x86-64). Loads and stores are plain memory
+  accesses plus a byte swap (the Wii U is big-endian).
 - **One set of hooks for every regional build.** Functions are named by their address in the USA
   build, which is the canonical id; translating another regional build shifts the hooks' and the
   runtime's addresses through that build's map, so the generated symbols stay the same
@@ -40,11 +41,11 @@ function (`build/gen/code_*.c`):
   - Paired-single math, the GQR quantization registers, and Espresso's `fres`/`frsqrte` tables.
   - Single-precision rounding, with FMA contraction disabled.
   - `lwarx`/`stwcx.` map to compare-and-swap.
-  - `sync`/`lwsync`/`eieio` emit real memory barriers, because Apple Silicon reorders memory
-    accesses between cores more aggressively than the Espresso.
+  - `sync`/`lwsync`/`eieio` emit real memory barriers, because ARM64 reorders memory accesses
+    between cores more aggressively than the Espresso.
 
-The result is ordinary native code. The game's main thread needs about 4 ms of CPU per frame on an
-M3 (the console budget is 33 ms), and there is no JIT warm-up or translation stutter.
+The result is ordinary native code. The game's main thread needs about 4 ms of CPU per frame on a
+fast desktop CPU (the console budget is 33 ms), and there is no JIT warm-up or translation stutter.
 
 ## The operating system: native implementations of Cafe OS
 
@@ -62,9 +63,10 @@ The game imports a few hundred system functions. The ones it uses are reimplemen
   by their guest address. Memory heaps run on host-side allocators, and the file system maps to the
   extracted game files and a local `save/` folder.
 - **Audio.** AX voices are decoded and mixed natively (ADPCM/PCM, resampling, filters, the game's own
-  final-mix callbacks) and played through CoreAudio.
-- **System applets.** The on-screen keyboard is a macOS text field, and the error viewer logs errors
-  and confirms them automatically. Online services report "unavailable".
+  final-mix callbacks) and played through SDL3 audio.
+- **System applets.** The on-screen keyboard is a text window over the game (the settings overlay),
+  and the error viewer logs errors and confirms them automatically. Online services report
+  "unavailable".
 
 ## Graphics: native GX2 instead of GPU emulation
 
@@ -80,9 +82,9 @@ packets, rebuilds GPU register state, and translates draws to a host graphics AP
    bit-compatible with the decompiler) and append compact commands of our own to a queue. Display
    lists recorded by the game use the same encoding. Struct arguments are copied into the command,
    just as GX2 encodes them into packets.
-2. A render thread turns the commands into Metal work, like the GPU running asynchronously to the
+2. A render thread turns the commands into Vulkan work, like the GPU running asynchronously to the
    CPU. Concretely, it:
-   - picks and caches pipeline, depth/stencil and sampler states from the registers;
+   - picks and caches pipelines and sampler states from the registers;
    - detiles textures from guest memory with Cemu's AddrLib, and uploads them again when the CPU
      changes them: the host pages of every uploaded texture (all mip levels) are write-protected, so
      the first write to one faults once and marks it (`runtime/src/write_watch.h`); the next use of
@@ -90,14 +92,11 @@ packets, rebuilds GPU register state, and translates draws to a host graphics AP
      every such write (GX2Invalidate mostly comes in its "everything" form), and a sampled check
      showed changed textures up to 64 frames late;
    - tracks which memory the GPU has written;
-   - renders into Metal textures, including texture-array targets for shadow cascades.
-3. Shaders (Latte microcode) are translated to Metal Shading Language with Cemu's decompiler. Every
-   translated shader and pipeline is recorded in `~/Library/Caches/wwhd/shaders.bin`; later launches
-   replay it at startup, compiling in the background and on first use. The file starts with a version
-   header (cache schema, record versions, macOS version and GPU): records of another version are
-   dropped, a newer release's file is left alone, and repeated rows and pipeline recipes whose shaders
-   are gone are left out when the file is rewritten at the next start (`WWHD_SHADER_CACHE_VERSIONING=0`:
-   the unversioned file as before).
+   - renders into Vulkan images, including texture-array targets for shadow cascades.
+3. Shaders (Latte microcode) are translated to GLSL with Cemu's decompiler and compiled to SPIR-V.
+   The SPIR-V, the driver's pipeline cache and the pipeline recipes are kept in the settings folder;
+   later launches replay the recipes at startup, compiling in the background and on first use
+   ([vulkan.md](vulkan.md)).
 4. Presentation models the display: 60 Hz vsync, the game's swap interval (30 fps), and an sRGB TV
    buffer. The TV and GamePad screens are separate windows.
 
@@ -112,21 +111,21 @@ and depth buffers sampled as textures.
 Cemu (MPL-2.0) is the reference for hardware behaviour and supplies vendored components in
 `runtime/third_party/cemu`:
 
-- the Latte shader decompiler (MSL backend), fetch-shader and GS copy-shader parsers;
+- the Latte shader decompiler (GLSL backend), fetch-shader and GS copy-shader parsers;
 - the address library (tiling/detiling);
 - register definitions and a few GX2 structure layouts and initialisation routines.
 
 Everything else is specific to this port: the recompiler, the CPU runtime, the OS layer, the
-scheduler, the GX2 implementation, and the Metal renderer.
+scheduler, the GX2 implementation, and the Vulkan renderer.
 
 ## Trade-offs
 
 - **For this port:**
   - native speed with no JIT;
-  - deterministic code layout (debuggable with standard tools: crash handler, `sample`, function
+  - deterministic code layout (debuggable with standard tools: crash handler, `perf`, function
     traces);
   - full control over threading and presentation;
-  - integrates like a regular Mac app.
+  - runs as an ordinary Linux or Android program.
 - **For Cemu:**
   - runs the whole Wii U library;
   - handles hardware paths this game never uses;

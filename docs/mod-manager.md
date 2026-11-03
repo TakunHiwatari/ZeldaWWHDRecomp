@@ -29,8 +29,8 @@ guide the design; any future reuse requires a separate license review.
 
 ## Player workflow
 
-Open the in-game settings overlay (F1, Fn+F1 on many Macs, Cmd+, or Settings in
-the menu) and select **Mods**. It has three sub-tabs (L / R on a controller move between
+Open the in-game settings overlay (F1, or hold Select / press Home on a controller)
+and select **Mods**. It has three sub-tabs (L / R on a controller move between
 them, then on to the neighbouring settings tabs). The sub-tab last chosen stays selected until
 the game is closed. Both mod lists use the same rows: an on/off switch, the name (it opens the
 mod's page), the *Experimental* tag where it applies and a one-word status (*On*, *Off*,
@@ -189,7 +189,7 @@ the wind gives the boat, with separate sliders on its mod page for the normal sa
 boat's jump keeps its normal height. Automatic wind makes the normal sail behave like the Swift
 Sail: while you sail, the wind turns to blow the way the boat is heading (in eight directions,
 as with the Swift Sail). It changes only the wind; the normal sail keeps its own speed, look and
-sounds. On the macOS menu bar the same switches and a few speed presets are under Gameplay.
+sounds.
 `WWHD_MOD_LADDER_SPEED`, `WWHD_MOD_SIDLE_SPEED`, `WWHD_MOD_IVY_SPEED`, `WWHD_MOD_HANG_SPEED`,
 `WWHD_MOD_SAIL_SPEED` and `WWHD_MOD_AUTO_WIND` (`=1`) switch them on at startup, with the factors
 `WWHD_MOD_LADDER_FACTOR`, `WWHD_MOD_SIDLE_FACTOR`, `WWHD_MOD_IVY_FACTOR`, `WWHD_MOD_HANG_FACTOR`,
@@ -415,9 +415,8 @@ Package manifest fields:
 | `conflicts` | Package or `builtin:<id>` IDs |
 | `options` | Typed defaults and names; numeric min/max/step or enum choices |
 
-Platform keys include `macos-arm64`, `macos-x86_64`, `windows-x86_64`,
-`windows-arm64`, `linux-x86_64`, `linux-arm64` and `android-arm64`.
-Unsupported platform binaries remain visible as incompatible. The desktop
+Platform keys include `linux-x86_64`, `linux-arm64` and `android-arm64`.
+Binaries for other platforms' keys remain visible as incompatible. The desktop
 folder/file install workflow is the current supported UI; Android document URIs
 need a separate import bridge. Online downloads/catalogues are outside v1.
 
@@ -585,11 +584,7 @@ Supported graphics rules are width/height/depth, formats/tileModes filters and
 `overwriteWidth`/`overwriteHeight`, applied to physical render-target dimensions.
 Guest memory, resource formats and the original game files remain unchanged.
 Matching rules replace the native resolution scale rather than multiplying it.
-Pure dimension packs work in Metal and Vulkan. Packs containing GLSL require a
-build configured with `-DWWHD_RENDERER=BOTH` or `VULKAN`, and Vulkan selected at
-runtime: choose it in Graphics, restart, then enable the pack. Metal shader
-translation is not implemented. If Vulkan falls back to Metal, the pack's shader
-and dimension changes are suppressed and the UI reports the backend requirement.
+Pure dimension packs and packs containing GLSL both work with the Vulkan renderer.
 
 Custom `16hex_16hex_vs.txt` and `_ps.txt` shaders use Cemu-compatible base and
 auxiliary hashes (`runtime/third_party/cemu/graphic_pack_hash.h`). Preset
@@ -643,8 +638,7 @@ graphics-pack compatibility or the visual accuracy of every preset.
 Catalogue downloads use the operating system's certificate validation and accept
 HTTPS URLs only, including redirects. Downloads have a byte limit, five-redirect
 limit and a two-minute transfer deadline; failed transfers remove partial files.
-macOS uses Foundation, Windows uses WinHTTP and Android uses
-HttpsURLConnection. Android requires the INTERNET permission for explicit
+Android uses HttpsURLConnection. Android requires the INTERNET permission for explicit
 catalogue requests. Linux uses the system `libcurl.so.4`, loaded when a download
 is requested. Install the distribution's `libcurl4` package to enable downloads;
 local package installation and offline startup do not load it. Linux developers

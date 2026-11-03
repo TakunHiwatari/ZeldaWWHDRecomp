@@ -12,13 +12,13 @@ A release folder contains `portable.txt`. Then everything stays in `<release>/da
 
 | path | what |
 |---|---|
-| `data/bin/wwhd` (`.exe`) | the built game; `data/bin/portable.txt` puts the runtime in portable mode |
+| `data/bin/wwhd` | the built game; `data/bin/portable.txt` puts the runtime in portable mode |
 | `data/game/` | game files extracted from a disc image or Cemu archive (an extracted folder chosen by the player is used where it is) |
 | `data/save/` | saves |
 | `data/user/` | settings, controls, graphics options, save states, shader caches (`host::portable_user_dir()`) |
 | `data/captures/` | crash logs (the game runs in `data/`) |
 | `data/install.json`, `data/setup.log` | what was prepared (paths inside `data/` relative, so the folder can move), and the setup log |
-| `data/toolchain/`, `data/python/` | the downloaded compiler (Windows, Linux; kept by default for guest mods and repair) and Python (Linux without Python 3; the Windows release ships its Python in `tools/python`) |
+| `data/toolchain/`, `data/python/` | the downloaded compiler (kept by default for guest mods and repair) and Python (when the system has no Python 3) |
 
 Guest builds use `data/guest-sdk.json`: setup's compiler argument vector, Python, translator
 and runtime headers. Version 2 stores paths inside the portable release relative to the config
@@ -32,17 +32,13 @@ readable. Removing the downloaded compiler is optional, but guest builds then re
 setup again to restore it. No environment secrets are persisted in this file.
 
 Runtime side: a `portable.txt` next to the game executable makes `host::config_dir()` return
-`<folder>/user` (`runtime/src/platform/host.h`); `main.cpp` points the macOS-only paths (save states,
-display settings, Metal shader cache) there through their existing overrides; `gfx/menu.mm` keeps the
-graphics options in `user/graphics.plist` instead of NSUserDefaults; the Controls window does not
-autosave its frame. Without the marker (source builds) nothing changes. Shortcuts (Applications link,
-Start menu, applications menu) are only created when the player asks for one.
+`<folder>/user` (`runtime/src/platform/host.h`). Without the marker (source builds) nothing changes.
+A shortcut (applications menu entry) is only created when the player asks for one.
 
 Without `portable.txt` (a source build, or a Linux AppImage: its mount is read-only, issue #55) the
 same tree lives in the per-user folders of earlier releases instead: `data/` above becomes
-`~/Library/Application Support/wwhd`, `%LOCALAPPDATA%\WWHD` or `$XDG_DATA_HOME/wwhd`
-(`~/.local/share/wwhd`), and `data/user/` becomes that platform's `host::config_dir()`
-(`~/.config/wwhd` on Linux). `setup.py default_data_dir()` and `gui/setup_gui.cpp data_dir_of()`
+`$XDG_DATA_HOME/wwhd` (`~/.local/share/wwhd`), and `data/user/` becomes `host::config_dir()`
+(`~/.config/wwhd`). `setup.py default_data_dir()` and `gui/setup_gui.cpp data_dir_of()`
 implement the same rule; `tools/release/appimage.py` drops `portable.txt` from the package for exactly
 this reason. `install.json` then keeps `exe` and `game_dir` as absolute paths (`rel_to_data` is a
 no-op without the marker).
@@ -52,34 +48,27 @@ no-op without the marker).
 | file | what |
 |---|---|
 | `setup.py` | all of the installation logic (Python 3.8+, standard library only) |
-| `decomp_setup.py` | the optional decomp version (macOS development builds; [docs/decomp-build.md](../../docs/decomp-build.md)) |
 | `toolchains.json` | pinned compilers and Python downloads (URL + SHA-256); CI builds with the same ones |
 | `gui/setup_gui.cpp` | **Wind Waker HD**, the program a release starts: first-start setup, then the game launcher (SDL3 + Dear ImGui) |
-| `install-macos.command` | setup in Terminal, macOS (shipped as `tools/Setup in Terminal.command`) |
-| `install-windows.bat` | setup in a console window, Windows (`tools/Setup in a console window.bat`): runs `Wind Waker HD.exe --console-setup`, which runs `setup.py` in that console with the bundled Python (`tools/python`) |
 | `install-linux.sh` | setup in a terminal, Linux (`tools/setup-in-terminal.sh`; falls back to a pinned standalone Python) |
 | `test_setup.py` | unit tests of the helpers (`python3 tools/installer/test_setup.py`) |
 
-In a release folder the program is `Wind Waker HD.app` (macOS), `Wind Waker HD.exe` (Windows) or
-`wind-waker-hd` plus `Wind Waker HD.desktop` (Linux); the terminal setup in `tools/` is the fallback.
+In a release folder the program is `wind-waker-hd` plus `Wind Waker HD.desktop`; the terminal setup
+in `tools/` is the fallback.
 
 ## Wind Waker HD (the program a release starts)
 
 On start, when `data/install.json` says the game is prepared for this release (same version as
 `sdk/manifest.json`, the executable and the game files are there), it starts the game right away and
-shows no window of its own (macOS, Linux: `exec`, so the Dock keeps "Wind Waker HD"; Windows: starts
-the game without a console window and exits). Otherwise, or with Shift held at start (macOS,
-Windows) or `--setup`, it shows the setup.
+shows no window of its own (it `exec`s the game). Otherwise, or with `--setup`, it shows the setup.
 
 Game options given to the program are passed on to the game: `--editor` (the [world
 editor](../../docs/mod-editor.md)), `--trace`, `--warm-shaders`, `--renderer NAME`, and everything after
-`--`. For example `"Wind Waker HD.exe" --editor`, `open "Wind Waker HD.app" --args --editor` or
-`./wind-waker-hd --editor`. All other options are for the setup. The terminal setup (`setup.py`) passes game
+`--`. For example `./wind-waker-hd --editor`. All other options are for the setup. The terminal setup (`setup.py`) passes game
 options on in the same way when it starts the game.
 
 The setup is only a front end: it runs the release's terminal setup with `--gui-protocol` as a child
-process (so Python is found or fetched exactly as in the terminal setup; on Windows it starts
-`setup.py` directly with the Python the release ships, see below) and talks to `setup.py`
+process (so Python is found or fetched exactly as in the terminal setup) and talks to `setup.py`
 over its stdin/stdout. Screens: welcome (or, when installed: play / update / repair / reinstall /
 import saves or settings / open the folder), choose the disc image, Cemu archive or game folder (native file dialogs), keys
 (disc images only: disc key found next to the image or chosen; common key as a file or pasted into a hidden field), installation
@@ -87,49 +76,17 @@ import saves or settings / open the folder), choose the disc image, Cemu archive
 folder, a GameCube `.gci` converted with `tools/savegame/gc2hd.py`, or the saves and settings of an
 earlier installation or another release folder, copied), done (Play, Open folder, Quit; in a portable
 release also: remove the downloaded compiler, add a shortcut), and error screens with Retry and Copy
-log. On macOS it first checks for Apple's Command
-Line Tools and offers Apple's installer, as the Terminal launcher does.
+log.
 
-Finding the release folder: the program looks for `tools/installer/setup.py` next to itself (macOS: next
-to `Wind Waker HD.app`). A downloaded app opened from Finder on macOS runs from a random read-only copy
-of the bundle alone (App Translocation, `/private/var/folders/.../AppTranslocation/<id>/d/`), so it
-asks Security.framework (`SecTranslocateIsTranslocatedURL`, `SecTranslocateCreateOriginalPathForURL`,
-loaded at run time) where the original bundle is and uses the folder around it. The question is about
-the bundle itself: those functions fail for paths that do not exist, such as `Contents/Resources`
-(issue #48). The terminal launcher then removes the quarantine from the release folder, so later starts
-are not translocated. Before the setup starts, the data folder is checked for writing (a disk image, a
-read-only drive). Every "Setup could not continue" screen says what failed (path, operation, error
+Finding the release folder: the program looks for `tools/installer/setup.py` next to itself. Before
+the setup starts, the data folder is checked for writing (a read-only drive). Every "Setup could not continue" screen says what failed (path, operation, error
 text) and what to do, offers to show the folder involved, and appends the same text to
-`data/setup-window.log` (or, when there is no writable release folder, `~/Library/Logs/Wind Waker HD
-setup.log` on macOS, `%TEMP%\Wind Waker HD setup.log` on Windows, `$TMPDIR/wind-waker-hd-setup.log`
-on Linux).
+`data/setup-window.log` (or, when there is no writable release folder,
+`$TMPDIR/wind-waker-hd-setup.log`).
 
-Build: `-DWWHD_SETUP_GUI=ON` adds the `wwhd-setup` target (`cmake/SetupGui.cmake`). SDL3 is linked
-statically on macOS and Windows (pinned source, release toolchain); Linux uses the shared SDL3 the
-release ships in `sdk/runtime`. The ImGui SDL3 and SDL_Renderer backends are the unmodified ones of
+Build: `-DWWHD_SETUP_GUI=ON` adds the `wwhd-setup` target (`cmake/SetupGui.cmake`). It uses the
+shared SDL3 the release ships in `sdk/runtime`. The ImGui SDL3 and SDL_Renderer backends are the unmodified ones of
 the vendored ImGui release.
-
-## Windows: the bundled Python
-
-The Windows release ships the official embeddable Python (`python.windows` in `toolchains.json`)
-unmodified in `tools/python`: the release workflow downloads the pinned zip, `tools/release/package.py
---windows-python` checks it against the pin and every file against `tools/release/python-windows-files.json`
-and unpacks it, and `tools/release/guard.py` allows exactly those files there. Its programs and DLLs keep
-the Python Software Foundation's signature (the release workflow checks it); its license is in
-`third-party-licenses/Python.txt`. It lives in the release folder, not in the data folder, because it belongs
-to the release (like `tools/` and `sdk/`): the same place works for portable and per-user (`%LOCALAPPDATA%\WWHD`)
-installations and for `--data-dir`/`WWHD_DATA_DIR`, and a newer release brings its own.
-
-`Wind Waker HD.exe` starts `tools\python\python.exe tools\installer\setup.py --gui-protocol` directly
-(`gui/console_setup_win.cpp`); `--console-setup ARGS` (the first argument; used by
-`tools\Setup in a console window.bat`) runs `setup.py ARGS` in the console it was started from. If
-`tools\python` is missing, both say that the release is incomplete and should be unzipped again. The program
-contains no download code and starts no script host; `setup.py` uses the Windows API through ctypes for its
-file dialogs and shortcuts. Until 0.2.6 a PowerShell script started with `-ExecutionPolicy Bypass` removed
-the "mark of the web" from every file in the release folder and downloaded Python; antivirus heuristics read
-that as a dropper (issue #58). Nothing needs the mark removed: SmartScreen asks once for `Wind Waker HD.exe`
-and remembers "Run anyway", and programs started with CreateProcess (Python, the extractor, the compiler,
-the game) and DLLs are not checked for it.
 
 ## Linux on x86-64 and arm64
 
@@ -144,12 +101,12 @@ architecture (`uname -m`), and the terminal setup fetches the matching standalon
 On Linux arm64 the runtime reserves the guest's 4 GB at 64 GiB instead of 32 TiB (`PPC_MEM_BASE`,
 as on Android): many arm64 kernels (Raspberry Pi OS and other 4K-page configurations) give processes
 only a 39-bit (512 GiB) address space. Plain `char` is built signed there (`-fsigned-char`, also
-for the player-compiled game code), as on x86-64 and Apple arm64.
+for the player-compiled game code), as on x86-64.
 
 The game code is compiled without debug information (`-g0`, on every platform): zig writes it by
 default, which made the Linux game about 500 MB. Function names stay in the symbol table, so crash
 reports still name them. Developers keep the debug information with `--debug-info` or
-`WWHD_SETUP_DEBUG_INFO=1` (also for the decomp version's units).
+`WWHD_SETUP_DEBUG_INFO=1`.
 
 Options: arguments it does not know are passed to `setup.py` (`--data-dir DIR`, `--app-dir DIR`,
 `--jobs N`). For tests: `--self-test` (start setup.py, wait for its hello, render the first screen,
@@ -163,10 +120,10 @@ One JSON object per line. Events on stdout all have `"event"`:
 
 | event | fields |
 |---|---|
-| `hello` | `version`, `platform`, `data_dir`, `app_dir`, `log`, `portable`, `package`, `installed` (state or null), `game_files`, `game_dir`, `save_exists`, `legacy` (an earlier installation to copy from), `free_bytes`, `language_sources` (as the `language_sources` reply), `toolchain`, `code_mods`, `model_sweep` (the experimental step "Preparing shaders: models", off by default; the last choice), `model_sweep_text`, `decomp_offered` (the decomp version can be built: macOS development builds), `decomp` (its option), `decomp_text`, `decomp_docs` |
+| `hello` | `version`, `platform`, `data_dir`, `app_dir`, `log`, `portable`, `package`, `installed` (state or null), `game_files`, `game_dir`, `save_exists`, `legacy` (an earlier installation to copy from), `free_bytes`, `language_sources` (as the `language_sources` reply), `toolchain`, `code_mods`, `model_sweep` (the experimental step "Preparing shaders: models", off by default; the last choice), `model_sweep_text` |
 | `log` | `text` (also written to `setup.log`) |
 | `plan` | `steps`: `[{id, title}]` of the installation that starts |
-| `step` | `n`, `total`, `title`, `id` (`keys`, `archive`, `folder`, `compiler`, `extract`, `copy`, `translate`, `compile`, `app`, `shaders`, `decomp`) |
+| `step` | `n`, `total`, `title`, `id` (`keys`, `archive`, `folder`, `compiler`, `extract`, `copy`, `translate`, `compile`, `app`, `shaders`) |
 | `progress` | `label`, `done`, `total`, `detail` |
 | `reply` | `id` and `cmd` of the request, `ok`; on failure `problem` and `message` |
 | `fatal` | `message` (setup cannot run, e.g. the wrong release for this system) |
@@ -177,7 +134,7 @@ Requests on stdin: `{"cmd": ..., "id": n, ...}`
 |---|---|---|
 | `probe` | `path` | `kind` (`image`/`archive`/`folder`), `disc_key` (found next to the image), `common_key` (where one was found); for a folder `in_place`, `bytes`; for an archive `title`, `folder`, `bytes`, `message` (which title is used and why); problem `wrong_title` when the archive has no usable game |
 | `check_keys` | `image`, optional `disc_key_file`, `common_key_file` or `common_key_hex` | `title_id`, `files`, `bytes`; problems `disc_key_wrong`, `common_key_wrong`, `wrong_title`, ... |
-| `install` | `source` (`image`/`archive`/`folder`/`installed`), `path`, optional `jobs`, `code_mods`, `model_sweep` (also prepare model shaders, experimental; remembered), `decomp` (also build the decomp version, [docs/decomp-build.md](../../docs/decomp-build.md); remembered) | streams `plan`/`step`/`progress`/`log`, then `app`, `exe`, `data_dir`, `game_dir`, `toolchain_bytes`, `decomp_exe` (empty when not built), `decomp_error` (why it failed; the normal game is installed) |
+| `install` | `source` (`image`/`archive`/`folder`/`installed`), `path`, optional `jobs`, `code_mods`, `model_sweep` (also prepare model shaders, experimental; remembered) | streams `plan`/`step`/`progress`/`log`, then `app`, `exe`, `data_dir`, `game_dir`, `toolchain_bytes` |
 | `import_save` | `kind` (`hd`/`gc`), `path`, optional `replace` | `message`; problem `exists` when a save is installed and `replace` is not set (with `replace`, the old save is moved to `save/user.backup-<time>` first) |
 | `import_existing` | optional `path` (another release folder; none: the earlier per-user installation), `replace` | `message` (saves and settings copied, never moved; problem `exists` as above) |
 | `language_sources` | | `sources`: `[{region (EU/JP), title_id, source, packs: [{file, language, bytes, sha256}]}]` (experimental, [docs/language-packs.md](../../docs/language-packs.md)) |
@@ -185,8 +142,7 @@ Requests on stdin: `{"cmd": ..., "id": n, ...}`
 | `remove_language_source` | `region` (`EU`/`JP`) | `removed` (the folder) |
 | `remove_toolchain` | | `freed` bytes |
 | `shortcut` | | `path` of the created shortcut |
-| `launch` | | starts the installed game (the decomp version when `start_decomp` is set) |
-| `start_decomp` | `on` | `start_decomp`: Play (and starting Wind Waker HD) starts the decomp version from now on; problem `not_built` |
+| `launch` | | starts the installed game |
 | `quit` | | |
 
 Keys: an image install uses the keys from the last successful `check_keys`; they stay in the
@@ -242,12 +198,8 @@ separate language source is needed. See [regional builds](../../docs/builds.md).
 Guest compilation and Python mod setup use the interpreter recorded in `guest-sdk.json`.
 Setup verifies Python 3.14 or newer and an actual isolated `compression.zstd` round trip,
 rather than assuming that a version number guarantees the optional compiled codec.
-Windows uses only the release's official, hash-checked embeddable Python 3.14.8; the
-installer never downloads a replacement there. An incomplete/older Windows release must
-be replaced with the complete current release.
 
-On macOS (arm64 and x86_64) and Linux (aarch64 and x86_64), a capable setup interpreter is
-reused. Otherwise the trusted installer downloads the architecture-specific standalone
+On Linux (aarch64 and x86_64), a capable setup interpreter is reused. Otherwise the trusted installer downloads the architecture-specific standalone
 Python pinned in `toolchains.json`, verifies its SHA-256, and installs it privately under
 `data/setup-python/`. It probes the staged interpreter before selecting it. The system
 Python is unchanged. Downloads remain installer operations; mod setup tools retain their
@@ -259,9 +211,6 @@ setup launcher (plus `--data-dir PATH` for a nondefault installation). This does
 game code. A normal setup/repair also refreshes the interpreter configuration. Portable
 format-v2 paths remain relative to the data directory and survive moving the release.
 
-The Windows ZIP pin is published by [Python.org](https://www.python.org/downloads/release/python-3148/).
 Standalone pins use the publisher's SHA-256 asset digests from
 [python-build-standalone 20261003](https://github.com/astral-sh/python-build-standalone/releases/tag/20261003).
-When updating Windows, regenerate every-file hashes in `tools/release/python-windows-files.json`
-and update the release workflow's versioned DLL signature check together with the archive pin.
 Android guest mods remain unsupported; these interpreter paths describe supported desktop setup.

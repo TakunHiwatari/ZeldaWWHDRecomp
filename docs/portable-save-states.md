@@ -12,15 +12,15 @@ Save states come in two kinds that share the five slots:
 | Exact | no (see below) | yes |
 
 Both live in the states folder (its path is shown in the Saves tab; releases keep it in `data/user`, builds from source
-use `~/Library/Application Support/wwhd/states/` on macOS and the configuration folder elsewhere; `WWHD_STATE_DIR` overrides it). Loading a slot loads whichever kind it holds (the newer file if it
+use the configuration folder, `~/.config/wwhd/states/`; `WWHD_STATE_DIR` overrides it). Loading a slot loads whichever kind it holds (the newer file if it
 holds both). Crash Recovery's automatic states are always full states.
 
 ## Choosing the kind
 
-- **Save** (Saves tab of the settings overlay, Shift+F1–F5, the macOS Save States menu) makes a
+- **Save** (Saves tab of the settings overlay, Shift+F1–F5) makes a
   portable state, **only while you control Link** (see below).
-- *Full save states (large, contain game data, don't share) – for debugging* in the Saves tab (or
-  the Save States menu on macOS) switches Save to full states; the choice is kept in
+- *Full save states (large, contain game data, don't share) – for debugging* in the Saves tab
+  switches Save to full states; the choice is kept in
   `states/full_save_states.cfg`.
 - `WWHD_FULL_SAVE_STATES=1` / `=0` decides for one start. The scripted-test variables
   `WWHD_STATE_SAVE_AT`, `WWHD_STATE_LOAD_AT`, `WWHD_TEST_SAVE` and `WWHD_TEST_LOAD` keep using full
@@ -134,7 +134,7 @@ shows "This state is from Quest Log N; it is loaded into Quest Log M (saving in 
 there)" for a few seconds (and the log notes it); loading goes ahead.
 
 Save-state notices (saved, refused, loaded, this one) show at the bottom of the picture for a few
-seconds and in the macOS window title.
+seconds.
 
 **Not restored** (it is not a snapshot): enemies, items lying around, moving platforms and other
 actor state start as the stage starts them; a running cutscene, dialogue or minigame is not resumed;

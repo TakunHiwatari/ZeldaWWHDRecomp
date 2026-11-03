@@ -1,8 +1,7 @@
 # Sky and clouds
 
 These settings change how the sky looks. They don't change the game itself, and each one applies
-immediately. You'll find them in the settings overlay under **Graphics > Effects**. On macOS they
-are also in the **Graphics** menu.
+immediately. You'll find them in the settings overlay under **Graphics > Effects**.
 
 ## Bloom strength
 

@@ -242,7 +242,7 @@ Validation for this change:
 - Existing `repair_medli_test.py` (three tests) and `tools/recomp/test_builds.py` (18 tests) pass.
 - `mkbuildmap.py --check tools/recomp/builds/eu.json` against the local USA/EU RPX pair:
   map unchanged; regional save-function equivalence confirmed.
-- A Release Metal EU build from this branch loaded a converted PAL-layout test copy into
+- A Release EU build from this branch loaded a converted PAL-layout test copy into
   Earth Temple gameplay, headless with audio disabled. The timed test completed; the
   in-memory name, current/max hearts and magic, rupees, all inventory bytes, and all collect
   bytes matched the converted file. The source save and converted `cking.sav` remained

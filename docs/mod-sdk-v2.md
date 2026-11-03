@@ -1,7 +1,7 @@
 # Mod SDK v2: PowerPC code mods
 
 Code mods for this port are written in C (or C++) and compiled for the game's own CPU:
-32-bit big-endian PowerPC. One package works on macOS, Windows and Linux. When a player
+32-bit big-endian PowerPC. One package works on Linux and Android. When a player
 installs it, the port translates the mod's PowerPC code to C and compiles it with the
 compiler setup already installed, then loads it at startup. Mods hook or replace game
 functions at runtime; the game code itself is not translated again.
@@ -41,8 +41,7 @@ code-mod support is added; after **Install** (or **Switch on**) the game code is
 continues until the mod is on. A failed step shows one sentence, **Show details** and **Try
 again**; Cancel keeps the current build.
 
-To switch support on or off by hand: **Mods → More → Code-mod support → Use code mods** (on macOS the
-Gameplay menu has the same option), confirm the rebuild, then **Restart now** (or later).
+To switch support on or off by hand: **Mods → More → Code-mod support → Use code mods**, confirm the rebuild, then **Restart now** (or later).
 Support is active from the next start. Both variants are cached, so switching back to one
 you built before is quick. Keep the complete release folder and the compiler setup
 downloaded: building code mods uses those local tools. If they are missing, the Mods tab asks
@@ -73,11 +72,6 @@ then rerun its setup before enabling it again.
 
 You need clang with the PowerPC backend, and lld. You don't need devkitPPC.
 
-- **macOS:** `brew install llvm lld`, then use `$(brew --prefix llvm)/bin/clang` and
-  `$(brew --prefix lld)/bin/ld.lld`. Apple's own clang has no PowerPC target.
-- **Windows:** install MSYS2, open its CLANG64 shell and run
-  `pacman -S mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-lld make`. The official
-  Windows LLVM installer and llvm-mingw may lack the PowerPC backend.
 - **Linux (Debian/Ubuntu):** `sudo apt install clang lld make`. Check that
   `clang --print-targets` lists PowerPC.
 
@@ -107,8 +101,8 @@ ld.lld -m elf32ppc -r mod.o -o mod.elf
 
 `<sdk>/include` is `sdk/guest/include` in a release folder, or `runtime/guest/include` in a
 source checkout. `-mcpu=750` keeps to the game CPU's instructions. Link with `-r` only: the
-ELF must stay relocatable (the port picks its address). `-m elf32ppc` is needed on Windows,
-where MSYS2's lld defaults to PE. The same `mod.elf` works on every desktop platform.
+ELF must stay relocatable (the port picks its address); `-m elf32ppc` selects the 32-bit PowerPC
+ELF output. The same `mod.elf` works on every platform.
 
 ### Package and install
 
@@ -304,7 +298,7 @@ if (wwhd_screen_point(square, at) && (e->x - at[0]) * (e->x - at[0]) + (e->y - a
 **The microphone.** For features like singing the songs. A mod may open the microphone only through an option
 the player turns on: mark a bool option `"permission": "microphone"` in the manifest, and call `wwhd_mic_open()`
 while it is on (the port refuses it otherwise). Nothing asks for the microphone before that: the first open asks
-the system (Android's runtime permission, the macOS prompt; Windows and Linux open the default recording device).
+the system (Android's runtime permission; Linux opens the default recording device).
 If the player declines, the state becomes `WWHD_MIC_DENIED` and the port turns the option off again with a notice
 over the game; the player can allow the microphone in the system settings and turn the option on again. Call
 `wwhd_mic_close()` when you no longer listen (the port also closes it when the option goes off). Keep it closed
@@ -411,7 +405,7 @@ lack that service and refuse the module during loading. Existing HUD v1 mods
 continue to load without it. Do not emulate clipping by moving or shrinking the
 image, since that changes registration at a map boundary.
 
-It draws on Metal and Vulkan, in the TV picture and the GamePad screen (window or
+It draws in the TV picture and the GamePad screen (window or
 picture-in-picture); the settings overlay stays on top. Positions are not interpolated
 between logic steps.
 
@@ -1203,7 +1197,7 @@ from before 2026-10-17 load again.
 
 ## Limits
 
-- macOS, Windows, Linux and Android. On Android the setup app builds the game code with code-mod
+- Linux and Android. On Android the setup app builds the game code with code-mod
   support (its **Code mods** switch, see [setup-code-mods.md](setup-code-mods.md)), and each mod is built
   on the device with the app's own compiler. Mod preparation tools written in Python run there too;
   other programs in a mod package don't run on Android.
@@ -1262,8 +1256,8 @@ its real catalogue metadata. Supply an installed release/data directory, regiona
 normal save and extracted HD game, the ZIP, source `catalogue.json`, an explicit
 private game-source JSON and a private output folder. The JSON maps declared game
 IDs to the player's local paths (for example `gc_wind_waker` to an RVZ); use `{}`
-for a mod without a game-source step. Run separately with `--region USA`/`EU` and
-`--renderer metal`/`vulkan`; `--mode` accepts `30`, `interp60` and `true60`.
+for a mod without a game-source step. Run separately with `--region USA`/`EU`;
+`--mode` accepts `30`, `interp60` and `true60`.
 
 Before launching, the driver invokes the real installer with
 `--rebuild-code-mods --code-mods 0 --jobs N` and verifies its completed off cache.
@@ -1310,7 +1304,7 @@ Ordinary hidden runs do not present the HUD, so they cannot establish its GPU
 composition cost. Internal renderer verification can opt into
 `WWHD_TEST_OFFSCREEN_FRAMES=1..10000` together with `WWHD_HIDDEN_WINDOWS=1`,
 `WWHD_NO_HOST_INPUT=1` and `WWHD_SIM_SCREEN=1280x720`. This encodes the existing TV
-composition path into one reusable offscreen target on Metal or Vulkan. It adds
+composition path into one reusable offscreen target. It adds
 no image readback, presentation or extra queue wait. The bounded diagnostic
 refuses an invalid configuration or exhausted frame allowance. With the flag
 absent, it allocates no diagnostic target and encodes no diagnostic composition.
@@ -1357,13 +1351,12 @@ there is no automatic replay. The device callback performs no mod work. With no
 streams the producer bypasses the mixer. `WWHD_AUDIO_VOLUME` applies equally to
 game and guest PCM; zero mutes while draining. `WWHD_NO_AUDIO=1` opens no device
 but drains on the existing AX producer clock, including optional diagnostic dumps.
-The service is independent of Metal/Vulkan and does not expose callbacks,
+The service is independent of the renderer and does not expose callbacks,
 networking or host filesystem access.
 
 Compare `wwhd_audio_epoch()` before using handles. Full-state loading and output
-flush/reset clear all streams and increment this host-only epoch. CoreAudio
-notifies default-output changes; SDL output topology/format events invalidate
-streams too. Queues and handles are not serialized. Recreate streams on a change
+flush/reset clear all streams and increment this host-only epoch. SDL output
+topology/format events invalidate streams too. Queues and handles are not serialized. Recreate streams on a change
 and resume from restored guest musical state; previously played sound is not
 rewound. Disabling takes effect at restart, so no streams survive a changed mod
 set. This service does not add backend device-reconnection facilities beyond

@@ -1,20 +1,22 @@
-# The Legend of Zelda: The Wind Waker HD — native port (macOS, Linux, Windows, Android)
+# The Legend of Zelda: The Wind Waker HD — native port (Linux, Android)
 
-A static recompilation of the Wii U version (USA or European) that runs natively on **macOS** (Apple Silicon),
-**Linux**, **Windows** and **Android** (arm64; the setup app builds the game on the phone, see
+This fork builds for Linux on arm64 (the AYN Thor under RedotOS) and Android; Windows and macOS support
+was removed.
+
+A static recompilation of the Wii U version (USA or European) that runs natively on **Linux** and
+**Android** (arm64; the setup app builds the game on the phone, see
 [Android](#android-build-it-yourself)). The
 game's PowerPC code is translated to C ahead of time, the Cafe OS libraries the game uses are
-reimplemented natively, and GX2 graphics are implemented directly on Metal (macOS) or Vulkan (all
-platforms), with no Cemu runtime and no GPU command emulation.
+reimplemented natively, and GX2 graphics are implemented directly on Vulkan, with no Cemu runtime and
+no GPU command emulation.
 
 How it works and how it differs from running the game in Cemu: [docs/how-it-works.md](docs/how-it-works.md).
 
 The project has three parts:
-- **The port** (this repository): the recompiled game on macOS, Linux, Windows and Android, described below.
+- **The port** (this repository): the recompiled game on Linux and Android, described below.
 - **The decompilation** ([ZeldaWWHDDecomp/wwhd](https://github.com/ZeldaWWHDDecomp/wwhd)): readable C++ source
-  for the game's code, each function tested against the original. The port can already run it in an
-  experimental **decomp build**, the path towards a fully native source port; see
-  [decomp build](#optional-decomp-build-experimental).
+  for the game's code, each function tested against the original. Upstream's experimental
+  **decomp build** runs it; this fork does not include that build.
 - **Mods** ([ZeldaWWHDRecomp/ZeldaWWHDMods](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDMods)): built-in options
   and a catalogue of community mods, installed from inside the game; see [Mods](#mods).
 
@@ -25,7 +27,7 @@ The project has three parts:
   Game and Mods tabs.
 - **Touch and controllers:** floating touch sticks and context buttons on Android, an item wheel, a One screen
   (handheld) mode, a setup for each controller, and button prompts that follow your own face buttons.
-- **Graphics:** smooth bloom and sharp torchlight at higher resolutions, sharper textures on the Mac, smoother frame
+- **Graphics:** smooth bloom and sharp torchlight at higher resolutions, smoother frame
   interpolation that plays exactly like 30 fps, and fewer shader stutters. HDR on Linux and a Meta Quest theater.
 - Many fixes, and more for mod makers and the world editor.
 
@@ -55,17 +57,9 @@ project's runtime, tools and setup: **no game files, no game code and no keys**.
 only exist once it is built from your own dump, so the first start prepares the game once, on your
 computer (about two minutes); every later start launches the game directly.
 
-1. Download the zip for your system from the
+1. Download the Linux zip from the
    [Releases](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/releases) page and unzip it anywhere
    (a games folder, an external drive):
-   - **macOS**: Apple Silicon, macOS 14 or newer (Metal renderer; Vulkan through MoltenVK, included, can
-     be picked in Graphics > Renderer)
-   - **Windows**: x86-64 (`windows-x86_64`, Windows 10 version 1903 or newer, or Windows 11) or arm64 (`windows-arm64`, Windows 11 on
-     ARM, e.g. Snapdragon X), a GPU with Vulkan 1.3 drivers (or Vulkan 1.1 / 1.2 drivers with
-     `VK_KHR_dynamic_rendering`). The arm64 zip runs natively, and only on ARM64 (its setup says so
-     on an x86-64 PC). On ARM, 60 fps keeps the game's speed by default (Graphics > "Keep game
-     speed"), as on Android: where two frames per step do not fit, in-between frames are skipped
-     instead of slowing the whole game down
    - **Linux**: x86-64 (`linux-x86_64`) or arm64 (`linux-aarch64`, e.g. Raspberry Pi 5, Asahi Linux
      on Apple Silicon, other ARM boards and laptops), glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+,
      Fedora 36+, Arch, SteamOS 3, Raspberry Pi OS 12), a GPU with Vulkan 1.3 drivers (or 1.1 / 1.2 with
@@ -74,8 +68,7 @@ computer (about two minutes); every later start launches the game directly.
      single-file **AppImage** (same two architectures) instead of the zip (issue #55): `chmod +x` it
      and start it from anywhere, Steam Deck included. Nothing is unzipped and the file itself is never
      written to.
-2. Start **Wind Waker HD** (`Wind Waker HD.app`, `Wind Waker HD.exe`, or `wind-waker-hd` /
-   `Wind Waker HD.desktop` on Linux). The first start asks for:
+2. Start **Wind Waker HD** (`wind-waker-hd` or `Wind Waker HD.desktop`). The first start asks for:
    - your **disc image** (`.wux` or `.wud`), a **Cemu archive** (`.wua`), or an already **extracted
      game folder** (with `code`, `content` and `meta`, e.g. from dumpling or Cemu). An extracted folder
      is used where it is, nothing is copied; a disc image or Cemu archive is extracted into the
@@ -102,29 +95,10 @@ computer (about two minutes); every later start launches the game directly.
    update copied over it). The European game plays in English, French, German, Italian or Spanish —
    its own text, chosen in the settings' Language tab. How one port serves both:
    [docs/builds.md](docs/builds.md).
-3. That's it: start Wind Waker HD to play. To repair, update or change the game, hold **Shift** while
-   starting it (macOS, Windows) or start it with `--setup` (Linux; also the "Setup" action of its
-   menu entry).
+3. That's it: start Wind Waker HD to play. To repair, update or change the game, start it with
+   `--setup` (also the "Setup" action of its menu entry).
 
-First start, per system:
-- **macOS**: the release is not signed by Apple, so the first time macOS says the app "cannot be
-  opened". macOS 14: right-click (Ctrl-click) the app, **Open**, **Open**. macOS 15 and newer: click
-  **Done**, then **System Settings › Privacy & Security › Open Anyway**. If Apple's Command Line Tools
-  (the free compiler, which also brings Python) are missing, Wind Waker HD offers Apple's installer.
-  Start the app **inside the unzipped folder** and keep it there: it needs `tools/`, `sdk/` and
-  `portable.txt` next to it. Don't drag only `Wind Waker HD.app` into Applications; to keep the game
-  somewhere else, move the whole folder. The folder must be writable (not a disk image or a read-only
-  drive). If macOS asks whether Wind Waker HD may access your Downloads (or Desktop, Documents) folder,
-  click **Allow**: the game is prepared in that folder. Releases up to v0.2.3 stopped with "Setup could
-  not continue … must stay in the unpacked release folder" when started straight from the unzipped
-  download (issue #48, macOS App Translocation); with those, run
-  `xattr -dr com.apple.quarantine <the unzipped folder>` in Terminal once, then open the app again.
-  When setup cannot continue it says what failed and what to do, and writes it to
-  `data/setup-window.log` (or `~/Library/Logs/Wind Waker HD setup.log` when the folder is not writable).
-- **Windows**: the release is not code-signed, so SmartScreen may say "Windows protected your PC":
-  **More info › Run anyway**. Python comes with the release (`tools/python`, the official embeddable
-  Python). The first start downloads the compiler (llvm-mingw, 190 MB) into the release folder, SHA-256 checked, no administrator rights; at the end you can remove
-  the compiler again (it is only needed to repair, and downloaded again then).
+First start:
 - **Linux**: start `wind-waker-hd` (or `Wind Waker HD.desktop`; some desktops ask to allow launching
   it first). It uses your Python 3 and downloads the compiler (zig, 55 MB; the x86-64 or arm64 build
   matching your system) into the release folder;
@@ -138,9 +112,8 @@ First start, per system:
 **Everything stays in the release folder** (in `data/`): the built game, the extracted game files,
 saves (`data/save`), settings, controls, save states and shader caches (`data/user`), crash logs
 (`data/captures`), the setup log and the downloaded compiler. Nothing is written to your user folders
-(Application Support, AppData, .config, Applications, Start menu) unless you tick "add a shortcut" at
-the end. To remove everything, delete the folder. Starting a newer release: unzip it next to the old
-one, start it, choose your game (the old folder's `data/game` can be used in place) and copy your saves
+(`~/.config`, the application menu) unless you tick "add a shortcut" at the end. To remove
+everything, delete the folder. Starting a newer release: unzip it next to the old one, start it, choose your game (the old folder's `data/game` can be used in place) and copy your saves
 and settings from the old folder.
 
 The **Linux AppImage is not a portable folder** (issue #55): its file is read-only, so the game, its
@@ -157,26 +130,22 @@ setup's menu entry stays inside that folder too). If your session sets `XDG_DATA
 `XDG_CONFIG_HOME`, those still win over the portable folder. The `.data` folder of v0.2.13 is no
 longer used (the AppImage says so when it finds one); the changelog has how to move it to `.home`.
 
-The setup also runs in a terminal (the fallback): `tools/Setup in Terminal.command` (macOS),
-`tools/Setup in a console window.bat` (Windows), `tools/setup-in-terminal.sh` (Linux). How it works
+The setup also runs in a terminal (the fallback): `tools/setup-in-terminal.sh`. How it works
 and the interface between the window and `tools/installer/setup.py`:
 [tools/installer/README.md](tools/installer/README.md). Scripted use: `tools/installer/setup.py --help`.
 
-Source builds (below) and the Linux AppImage (without a `.home` folder) are not portable: they keep using the per-user folders
-(`~/Library/Application Support/wwhd`, `%LOCALAPPDATA%\WWHD` for the game and saves,
-`~/.config/wwhd` for the settings on Linux), as before.
+Source builds (below) and the Linux AppImage (without a `.home` folder) are not portable: they keep
+using the per-user folders (`~/.config/wwhd` for the settings), as before.
 
 ## Requirements (building from source)
 
-- **macOS** on Apple Silicon, **Linux** (x86-64 or arm64, Vulkan) or **Windows** (x86-64 or arm64,
-  Vulkan); the platform-specific build steps are under "Building" below
-- macOS: Xcode command line tools (`xcode-select --install`)
-- zstd for the extractor's `.wua` support: a system one if installed (`brew install zstd`, `apt install
-  libzstd-dev`; found through its CMake package or pkg-config), otherwise CMake downloads the pinned
-  source (`-DWWHD_BUNDLED_ZSTD=ON` always does, as release builds do)
+- **Linux** (x86-64 or arm64, Vulkan) or the Android toolchain below; the build steps are under
+  "Building" below
+- zstd for the extractor's `.wua` support: a system one if installed (`apt install libzstd-dev`;
+  found through its CMake package or pkg-config), otherwise CMake downloads the pinned source (`-DWWHD_BUNDLED_ZSTD=ON` always does, as release builds do)
 - CMake 3.20 or newer
 - Python 3 with `pycryptodome` for `tools/wudextract.py` (`pip3 install pycryptodome`); the native
-  `wwhd-extract` built with the project (`build/cmake/wwhd-extract --help`) needs neither
+  `wwhd-extract` built with the project (`build/linux/wwhd-extract --help`) needs neither
 - optional: `capstone` (`pip3 install capstone`) for the disassembler helper `tools/ppcdis.py`
 - optional, decompilation tools only: `ninja` and the requirements of the zeldaret/tww build
   (see below)
@@ -184,7 +153,7 @@ Source builds (below) and the Linux AppImage (without a `.home` folder) are not 
 You also need, from your own console and disc:
 
 - a disc image of The Wind Waker HD (USA or Europe) in `.wud` or `.wux` format (or a Cemu archive,
-  `.wua`: `build/cmake/wwhd-extract --title 0005000010143500 extract game.wua game`, with
+  `.wua`: `build/linux/wwhd-extract --title 0005000010143500 extract game.wua game`, with
   `0005000010143600` for the European game, no keys);
 - its disc key (16 bytes) in a `.key` file next to the image, with the same base name;
 - the Wii U common key, either in a file `common.key` (16 raw bytes or 32 hex digits) next to
@@ -196,10 +165,6 @@ None of these are included or will be provided.
 
 ## Building
 
-For the Vulkan renderer also: `brew install vulkan-headers vulkan-loader molten-vk glslang` (the
-build needs them; the app still runs with Metal on a Mac without them). `-DWWHD_RENDERER=METAL`
-builds a Metal-only app without any Vulkan dependency.
-
 ```sh
 # 1. extract the game into game/ (game.wux with game.key next to it, plus your common key)
 python3 tools/wudextract.py game.wux extract game
@@ -208,8 +173,7 @@ python3 tools/wudextract.py game.wux extract game
 # 2. recompile the game code to C (writes build/gen/; stays on your machine)
 python3 tools/recomp/recomp.py game/code/cking.rpx build/gen
 
-# 3. build
-cmake -S . -B build/cmake && make -C build/cmake -j$(sysctl -n hw.ncpu) wwhd
+# 3. build: see Linux or Android below
 ```
 
 ### Linux
@@ -246,86 +210,24 @@ extracted folders (e.g. `Audiores` vs `AudioRes`); the runtime resolves such pat
 case-sensitive file systems. When the game asks for text (your name), a text window appears over
 the game (see *Entering text* under Playing).
 
-On Linux and Windows, **F11** or **Alt+Enter** switches the focused window (TV or GamePad) to full
+**F11** or **Alt+Enter** switches the focused window (TV or GamePad) to full
 screen and back; the TV window's full screen (also the settings overlay's *Display > Full screen*) is
 remembered in `settings.ini` and the next start begins the same way. Clicking/dragging with the left mouse button in the GamePad window uses the
-touch screen. The GamePad screen has the macOS modes (settings overlay, *Display*): a separate
+touch screen. The GamePad screen has several modes (settings overlay, *Display*): a separate
 window, a picture-in-picture overlay in a corner of the TV window (corner, size and opacity
 selectable; click it to touch), the automatic overlay, off, or the GamePad picture alone in the TV
 window (click it to touch); **Ctrl+G** shows/hides it, and the choices are saved in `settings.ini`. Closing the TV window ends the
-game; closing the GamePad window only hides it. These builds have no menu bar: the macOS menus'
-options (Graphics, Display, Input, Save States) are in the settings overlay (**F1**, see Playing),
-plus the number-key shortcuts and the environment variables below.
+game; closing the GamePad window only hides it. There is no menu bar: the options (Graphics,
+Display, Input, Save States) are in the settings overlay (**F1**, see Playing), plus the number-key
+shortcuts and the environment variables below.
 
 Settings, controls and save states live under `~/.config/wwhd` (or `$XDG_CONFIG_HOME/wwhd`).
 To check the build without the game, `python3 tools/recomp/stubgen.py build/gen-stub` writes
 placeholder guest code and `-DGEN_DIR=$PWD/build/gen-stub` builds against it (the result cannot
 run the game).
 
-### Windows
-
-The Windows build uses the same Vulkan renderer and SDL3 host as Linux. Both native LLVM and
-MSYS2 CLANG64 builds are supported. Choose either method below and use separate build directories
-when switching toolchains. Both require the generated `build/gen` from the recompiler steps above.
-
-#### Native LLVM (PowerShell, without MSYS2)
-
-Install LLVM (with `clang` and `clang++`), CMake, Ninja, Visual Studio's **Desktop development
-with C++** workload (for the Windows headers and runtime libraries), and the Vulkan SDK. Ensure
-`clang`, `clang++`, `cmake` and `ninja` are on `PATH`, and `VULKAN_SDK` points to the SDK installation.
-Run from PowerShell:
-
-```powershell
-cmake -S . -B build/windows -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release
-cmake --build build/windows
-ctest --test-dir build/windows --output-on-failure
-./build/windows/wwhd.exe --renderer-smoke
-```
-
-CMake uses installed native dependency packages where available and downloads pinned source
-releases of missing glslang, SDL3, zlib and LZ4 dependencies into the build directory. The first
-configure therefore needs internet access. SDL3's DLL is copied next to the executable. To use
-an existing zlib installation, set `ZLIB_ROOT` or the standard `ZLIB_INCLUDE_DIR`,
-`ZLIB_LIBRARY_RELEASE` and `ZLIB_LIBRARY_DEBUG` cache variables.
-
-#### MSYS2 (CLANG64 shell)
-
-Install [MSYS2](https://www.msys2.org/), open its **CLANG64** shell, and install the toolchain and
-dependencies with `pacman`. This method uses MSYS2 packages and does not require Visual Studio
-Build Tools or the separate Vulkan SDK:
-
-```sh
-pacman -S mingw-w64-clang-x86_64-{clang,cmake,ninja,python,vulkan-headers,vulkan-loader,glslang,sdl3,lz4,zlib}
-cmake -S . -B build/windows-msys2 -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release
-cmake --build build/windows-msys2
-ctest --test-dir build/windows-msys2 --output-on-failure
-./build/windows-msys2/wwhd.exe --renderer-smoke   # checks the Vulkan renderer, no game files needed
-```
-
-Run it from the CLANG64 shell, or copy the DLLs it needs (`SDL3.dll`, `libc++.dll`,
-`libunwind.dll`, zlib) from `C:\msys64\clang64\bin` next to `wwhd.exe`; `vulkan-1.dll` comes with
-your GPU driver. Settings, controls and save states live in `%APPDATA%\WWHD`. Python for the
-extraction and recompiler steps can be the MSYS2 one (`pip install pycryptodome`).
-
-For either method, use Release for gameplay performance. Microsoft's `cl.exe` compiler is not
-supported because the recompiled game requires Clang's `musttail` support.
-
 The build fails with a clear message if `build/gen` has not been generated. The runtime checks at
 startup that `game/code/cking.rpx` matches the recompiled code.
-
-#### Windows on ARM64
-
-On an ARM64 PC (e.g. Snapdragon X), the native LLVM method works with the ARM64 LLVM
-(`aarch64-pc-windows-msvc`; the copy in Visual Studio's *C++ Clang tools* component was tested) and
-Visual Studio's ARM64 build tools, from an ARM64 developer prompt (`vcvarsarm64.bat`), plus the
-ARM64 Vulkan SDK. The release is built like the x86-64 one, with the pinned llvm-mingw for ARM64
-hosts (`llvm-mingw-20260922-aarch64` in `tools/installer/toolchains.json`, target
-`aarch64-w64-mingw32`); see the `windows` job of `.github/workflows/release.yml`.
-
-With Visual Studio's bundled clang, add `-DCMAKE_LINKER_TYPE=MSVC`: its `lld-link` is built without
-libxml2 and embeds an application manifest Windows refuses to start ("side-by-side configuration is
-incorrect"); Microsoft's `link.exe` merges it correctly. CMake links clang's compiler-rt builtins on
-the MSVC ABI (128-bit division, `__udivti3`, which no MSVC library provides on ARM64).
 
 ### Android (build it yourself)
 
@@ -379,36 +281,29 @@ the graphics options.
 ## Playing
 
 ```sh
-./build/cmake/wwhd                 # options: --game DIR (default game), --save DIR (default save)
+./build/linux/wwhd                 # options: --game DIR (default game), --save DIR (default save)
 ```
-
-`--renderer=metal` or `--renderer=vulkan` (or `WWHD_RENDERER_RUNTIME=metal|vulkan`) overrides the
-saved renderer choice for one start.
 
 **Vulkan presentation** (settings overlay › Graphics › Presentation): *Vsync (smooth)* (FIFO, the
 default), *Low latency* (MAILBOX: the newest frame at each refresh, no tearing) or *Off (may tear)*
-(IMMEDIATE). Only modes the driver offers can be chosen (MoltenVK on macOS offers vsync and
-immediate, no mailbox); a change applies at once and is saved with the other graphics options.
+(IMMEDIATE). Only modes the driver offers can be chosen; a change applies at once and is saved with the other graphics options.
 `WWHD_VK_PRESENT_MODE=fifo|mailbox|immediate` overrides it for one start (not saved). The log says
 which mode is in use and which the driver offers (`[vulkan] TV present mode fifo (available: …)`).
 
 Two windows open: the TV and the GamePad screen (map, items, menus). Click and drag in the
 GamePad window to use the touch screen. Saves go to `save/`.
 
-**Settings overlay:** press **F1** in the game window, or **Cmd+,** on macOS (also *Settings…* in the app
-menu; most Mac keyboards send F1 only with **Fn+F1** unless "Use F1, F2, etc. keys as standard
-function keys" is on), or hold Select / Minus for half a second, or press Home, on a controller, for an in-game menu over the picture: save states, graphics, display (full screen, remembered for
+**Settings overlay:** press **F1** in the game window, or hold Select / Minus for half a second, or press Home, on a controller, for an in-game menu over the picture: save states, graphics, display (full screen, remembered for
 the next start; picture scaling; the GamePad screen), audio (a master volume slider and the speaker setup),
 gameplay mods and cheats (Graphics also has the Vulkan presentation mode), controls (the same controller drawing as Input > Controls…: select a
-button or chip and press the key or controller input to use; also on Windows and Linux) and the
+button or chip and press the key or controller input to use) and the
 console language (only the languages your game contains can be chosen; the USA game has English,
 French and Spanish, the European one English, French, German, Italian and Spanish; experimental:
 those languages from your own European or Japanese copy of the game played with the USA code, see
 [docs/language-packs.md](docs/language-packs.md); fan translations
 into Arabic or Hebrew are drawn right to left, see [docs/rtl-text.md](docs/rtl-text.md)).
 Mouse, keyboard (arrows, Enter, Esc) and controller (D-pad / stick, A, B; L / R switch tabs) all work.
-The game keeps running but gets no input while it is open; Esc, F1 or B closes it. On macOS it shows
-the same options as the menu bar, and both stay in sync. Shift+F1 still saves state slot 1; **F6 loads slot 1**.
+The game keeps running but gets no input while it is open; Esc, F1 or B closes it. Shift+F1 still saves state slot 1; **F6 loads slot 1**.
 
 **Entering text (the name screen):** when the game asks for text — your name when you start a new
 file — a text window appears under the game's own name field (also in the GamePad-only and
@@ -424,8 +319,7 @@ switch between letters, accented letters and symbols (kana on a Japanese game), 
 caret, **Start** or the OK key confirms. The mouse clicks keys too; on Android the system keyboard
 also opens. The game gets no input while the window is open, and none after it closes until the
 button that confirmed is released. `WWHD_SWKBD_TEXT=<name>` answers automatically (test runs); only
-where the overlay can't show does the old prompt remain (the typed text in the window title on
-Windows/Linux, a dialog on macOS).
+where the overlay can't show does the old prompt remain (the typed text in the window title).
 
 ### Controls
 
@@ -447,18 +341,17 @@ Default keyboard layout:
 | 1 2 3 4 | D-pad up / down / left / right |
 | X / V | left / right stick click |
 
-**Input › Controls…** remaps everything on a drawing of the controller: click a button, stick
+**Controls** in the settings overlay remaps everything on a drawing of the controller: click a button, stick
 direction or stick click, then press a key or a controller button / stick direction (each input
 has a key, an alternate key and a controller binding); Esc cancels, right-click clears. Pressed
 buttons light up and the sticks show their deflection, so you can test the mapping; a key bound
 twice is marked with a warning. Changes apply immediately, also while playing. A dead zone for
 controller sticks and an option to invert the camera's up/down are at the bottom, with **Reset to
-Defaults…**. The mapping is saved to `~/Library/Application Support/WWHD/controls.json`
+Defaults…**. The mapping is saved to `~/.config/wwhd/controls.json`
 (`WWHD_CONTROLS=<file>` uses another file); deleting it restores the defaults. The diagnostic keys P, F12 and 9, and Esc, remain reserved.
 
 **Settings → Shortcuts** remaps Settings, full screen, Screenshot (**F10**), saving and loading
-slots 1–5, and the graphics shortcuts. Each action has a key with Shift/Ctrl/Alt (also Cmd on
-macOS), an alternate key, and a controller combination: hold one button, then press another,
+slots 1–5, and the graphics shortcuts. Each action has a key with Shift/Ctrl/Alt, an alternate key, and a controller combination: hold one button, then press another,
 for example **Select + D-pad Up**. Click a binding to capture it; Esc cancels, right-click or
 **Clear** unbinds it. Conflicting keys (including game controls) and duplicate combinations
 are marked. **Reset to defaults** resets this tab. The GamePad picture-in-picture, performance
@@ -470,20 +363,19 @@ held-Select Settings shortcut. **Tapping Home always opens Settings**, even if i
 if Home is a combination hold button, its Settings tap acts on release. Esc always closes Settings.
 On Android, shortcuts from a keyboard require `WWHD_ANDROID_KEYBOARD`; controller combinations always work. Shortcuts are saved in the
 `shortcuts` section of **controls.json**, with the game controls. An existing Screenshot key
-or controller binding is preserved when loading an older file. macOS shows the assigned keys
-in the **Shortcuts** menu.
+or controller binding is preserved when loading an older file.
 
-The **Graphics** menu in the menu bar switches fixes and enhancements while playing (the TV
+The settings overlay's **Graphics** tab switches fixes and enhancements while playing (the TV
 window title shows what is active and the current frame rate): 60 fps by frame interpolation
-(**6**; 120 and 240 fps in the menu and the settings overlay), true 60 fps (**7**, experimental), internal resolution 1x / 1.5x / 2x / 3x (**R**
+(**6**; 120 and 240 fps in the settings overlay), true 60 fps (**7**, experimental), internal resolution 1x / 1.5x / 2x / 3x (**R**
 cycles; the game renders at 1280x720, 2x renders at 2560x1440), edge smoothing (FXAA, **8**),
 ambient-occlusion mode (**O** cycles), full-size occlusion depth (**M**), full-size torchlight, 16x anisotropic
-filtering (**N**), the aspect ratio, the renderer (Metal or Vulkan), **Take Screenshot** (**F10**,
+filtering (**N**), the aspect ratio, **Take Screenshot** (**F10**,
 rebindable in Controls: the TV picture as a PNG at the internal resolution, without the settings
-overlay, in `~/Library/Application Support/wwhd/screenshots`; also *Open Screenshots Folder* and an
-option to save the GamePad screen too), and a frame capture for debugging (**P** or fn+F12, written to `captures/`;
+overlay, in `~/.config/wwhd/screenshots`; the Saves tab has *Open screenshots folder* and an
+option to save the GamePad screen too), and a frame capture for debugging (**P** or F12, written to `captures/`;
 captures contain game imagery, so keep them to yourself). The Graphics choices are remembered
-between launches (macOS preferences; `defaults delete wwhd` resets them).
+between launches (in `settings.ini`).
 
 The settings overlay's **Graphics** tab also provides experimental **Stereoscopic 3D**
 (Vulkan-only): Half SBS, Full SBS and top-and-bottom (TAB), with depth, convergence and eye-swap
@@ -499,9 +391,8 @@ and culling projections, including both stereo eyes; cutscenes, dialogue, menus 
 retain their authored FOV. First-person view, item aiming and the Telescope are widened by the
 same factor, so their zoom is weaker above 100%. The setting is saved between launches.
 
-**HDR output** (Vulkan, Windows and Linux) offers scRGB presentation when Windows HDR is
-enabled and the display supports it. Where the surface has no scRGB (Mesa on Wayland), it
-presents HDR10 (BT.2020, PQ) instead; enable HDR for the output in your compositor. When SDL
+**HDR output** presents scRGB where the surface offers it and HDR10 (BT.2020, PQ) otherwise
+(Mesa on Wayland); enable HDR for the output in your compositor. When SDL
 runs the game through XWayland (sway and other compositors without `wp_fifo_v1`), choosing
 HDR starts the game on Wayland from the next launch; SDL prefers XWayland there for frame
 pacing, so pacing may change. `SDL_VIDEO_DRIVER` still overrides this, and under gamescope
@@ -520,7 +411,7 @@ stays bit-identical to the 30 fps game, except the random-number sequence, which
 drawing code draws random numbers too (later drops and ambient behaviour differ like in any other
 session; see docs/decomp-notes.md, "True 60 fps").
 
-The **Gameplay** menu has optional changes to how the game plays, all off by default: climb any
+The **Gameplay** options have optional changes to how the game plays, all off by default: climb any
 wall (with a stamina wheel; B or A lets go), a direct right-stick camera (no easing, adjustable
 speed), a mouse camera (click the picture to capture the pointer, Esc releases it), first person
 on the mouse wheel, quick doors and fast scene changes.
@@ -529,9 +420,9 @@ magic / 5000 rupees, and infinite health, magic or ammo. Story cheats (all songs
 dungeon map/compass/boss key, a small key) can change or break story events, so use a spare save
 file. Cheats edit the live save data; save in game to keep them.
 
-The **Save States** menu (and the Saves tab of the settings overlay) saves to one of 5 slots and
+The **Saves** tab of the settings overlay saves to one of 5 slots and
 loads it back (**Shift+F1–F5** save, **F2–F5** load; F6 loads slot 1);
-each slot shows its time and area. Slots are kept in `~/Library/Application Support/wwhd/states/`
+each slot shows its time and area. Slots are kept in `~/.config/wwhd/states/`
 and survive restarts. By default a slot holds a **portable state** (`slotN.wwstate`, a few KB):
 your progress and Link's place, no game data, safe to attach to bug reports. Loading one works
 once a Quest Log is being played (it waits until then): the progress is put into the game and Link
@@ -539,20 +430,20 @@ enters the saved stage at the saved spot (on the boat if he was on it). It is no
 enemies, cutscenes and other actors start fresh. A portable state can only be saved while you
 control Link (not during cutscenes, dialogue or stage changes). A state from another Quest Log is
 loaded into the one being played, with a notice.
-**Full save states** (Save States menu or Saves tab, off by default, for debugging;
+**Full save states** (Saves tab, off by default, for debugging;
 `WWHD_FULL_SAVE_STATES=1`) save the whole running game instead (`slotN.bin`, about 270 MB) and
 restore it exactly; they contain game code and data, **never share them**. A full state made by an
 incompatible build is refused. Loading a slot loads whichever kind it holds.
 
-**Crash Recovery** (Save States menu, off by default, or `WWHD_CRASH_RECOVERY=1`): every 2 minutes the
+**Crash Recovery** (Saves tab, off by default, or `WWHD_CRASH_RECOVERY=1`): every 2 minutes the
 game is saved into one of three automatic states (`states/auto/`, about 260 MB each; the save
 freezes the game for about 0.1 s), and the controller input since the latest one is recorded. After a
-crash, the crash log names them, and `WWHD_REPLAY=<n> ./build/cmake/wwhd` loads automatic state n and
-plays the recorded input back to reproduce the crash. Automatic states can also be loaded from the menu.
+crash, the crash log names them, and `WWHD_REPLAY=<n> ./build/linux/wwhd` loads automatic state n and
+plays the recorded input back to reproduce the crash. Automatic states can also be loaded from the Saves tab.
 
-Game controllers (Xbox, PlayStation, Switch Pro, MFi) work too; by default buttons map by
-position (the bottom face button is the Wii U's B), and they can be remapped in the Controls window.
-**Face buttons** in the settings overlay (F1 → Controls) or the Input menu switches that preset:
+Game controllers (Xbox, PlayStation, Switch Pro) work too; by default buttons map by
+position (the bottom face button is the Wii U's B), and they can be remapped in the Controls tab.
+**Face buttons** in the settings overlay (F1 → Controls) switches that preset:
 *by position (Nintendo)* is the default; *by label (Xbox)* makes the button named A drive the Wii
 U's A instead — on an Xbox pad that means A accepts/acts and B goes back (issue #78), and the X/Y
 items follow the printed labels too. *Automatic* reads the labels printed on the pad that was
@@ -568,45 +459,39 @@ B right, X left, Y top. In-game shoulder prompts use R1/R2 for R/ZR and L1/L2 fo
 button's colour (**Coloured face button text** off keeps the game's), and a *custom* set of face
 bindings shows each action's own button, with the HUD cluster drawing each button where it sits on the
 pad (sword on Xbox X: the sword is on the left). See [in-game glyphs](docs/button-glyphs.md).
-The **Input** menu switches whether keyboard and controllers act as the Wii U GamePad (default)
+The settings overlay switches whether keyboard and controllers act as the Wii U GamePad (default)
 or as a Wii U Pro Controller (`WWHD_PRO_CONTROLLER=1` starts in that mode); with the Pro
 Controller, the GamePad window keeps its screen and touch input.
 When the game asks for text (e.g. your name), the text window described above opens.
 
-Rumble works too (SDL hosts): what the game asks its controller's motor to do is passed to the
+Rumble works too: what the game asks its controller's motor to do is passed to the
 connected controllers that have one, which includes the Pro Controller's. A host controller has a
 single motor, so a GamePad rumble pattern plays as on/off (or half strength where it alternates),
 and the motors stay still while the settings overlay is open, while no game window has focus and
 once the app quits. **Controls > Rumble** in the settings overlay (F1) turns it off and is
-remembered (`WWHD_RUMBLE=0` starts with it off). The macOS app does not drive controller motors yet.
+remembered (`WWHD_RUMBLE=0` starts with it off).
 
 **Gyro aiming** (settings overlay → **Controls** → **Gyro…**, off by default): in first person the
 game turns the camera when the GamePad moves. The port turns its virtual GamePad with a host
-controller's gyro (SDL3; on the macOS app through GameController.framework), a Cemuhook (DSU) server
+controller's gyro (SDL3), a Cemuhook (DSU) server
 or the mouse (Steam Input "gyro to mouse": while the game aims, the pointer is captured and the mouse
 turns the GamePad); it works in GamePad and Pro Controller mode. The axis mode (player space, yaw or
 roll), sensitivity and invert per axis, a recalibrate button or key, and the Cemuhook server, port and
 slot are saved; `WWHD_GYRO=off|controller|cemuhook|mouse` overrides the source at start. Details,
 troubleshooting and what to test: `docs/gyro.md`.
 
-The **Display** menu: full screen for the TV window (**⌘F**, **⌃⌘F** or the green button; the
-pointer hides after 2 s without movement), picture scaling (smooth, sharp, or integer scale) and
-where the GamePad screen goes: a separate window (which can be put on another display, also in
-full screen there), a picture-in-picture overlay in a corner of the TV picture (size, corner and
-opacity selectable; click it to touch), an automatic overlay that appears for a few seconds when
-the GamePad picture changes a lot (a page or menu switches; **⌘G** keeps it up), off, or *GamePad
-only* (the GamePad picture alone in the TV window, click it to touch; Minus in the game switches to
-Off-TV Play).
-**⌘G** shows/hides the GamePad screen in any mode. Window positions, full screen, these choices
-and the renderer are remembered in `~/Library/Application Support/wwhd/display.plist`
-(delete it to reset).
+The settings overlay's **Display** tab: full screen for the TV window (**F11** or **Alt+Enter**),
+picture scaling (smooth, sharp, or integer scale) and where the GamePad screen goes: a separate
+window, a picture-in-picture overlay in a corner of the TV picture (size, corner and opacity
+selectable; click it to touch), an automatic overlay that appears for a few seconds when the
+GamePad picture changes a lot (a page or menu switches), off, or *GamePad only* (the GamePad
+picture alone in the TV window, click it to touch; Minus in the game switches to Off-TV Play).
+**Ctrl+G** shows/hides the GamePad screen in any mode. Full screen and these choices are
+remembered in `settings.ini`.
 
-Closing the TV window (its close button or **⌘W**) quits the game, as on Linux and Windows; closing
-the GamePad window only hides it (**⌘G** brings it back). While a save file is being played, closing
-the TV window or **⌘Q** first asks *Quit Wind Waker HD?*: **Quit**, **Cancel** (keep playing), or
-**Save State and Quit**, which writes save state slot 1 (Save States menu) and then quits. On the
-title screen and the file select, before a file is loaded, it quits without asking.
-`WWHD_QUIT_PROMPT=0` turns the question off; scripted and hidden test runs never ask.
+Closing the TV window quits the game; closing the GamePad window only hides it (**Ctrl+G** brings
+it back). **Quit Game** at the bottom of the settings overlay asks *Quit Wind Waker HD?* first
+(**Cancel** or **Quit**).
 
 ### Steam Deck
 
@@ -631,7 +516,7 @@ Mods are managed in the game: **Settings (F1) → Mods**.
 
 **Writing mods (Mod SDK v2):**
 - Code mods are written in C (or C++) and compiled for the game's own CPU (32-bit PowerPC). One package works on
-  macOS, Windows and Linux.
+  every platform the port runs on.
 - When a player installs one, the port translates it and compiles it with the compiler it already has. The game
   code itself is not translated again.
 - Mods hook or replace game functions at runtime, use the game's own data and objects, can draw on screen (HUD
@@ -648,16 +533,16 @@ The SDK reference is [docs/mod-sdk-v2.md](docs/mod-sdk-v2.md), the mod manager i
 
 ## Notes
 
-- Shaders are translated on first use and cached in `~/Library/Caches/wwhd/shaders.bin`; later
-  runs replay that cache at startup.
+- Shaders are translated on first use and cached under `~/.config/wwhd` (`shadercache/` and
+  `shader-prebuild/live/`, see [docs/vulkan.md](docs/vulkan.md)); later runs replay that cache at startup.
 - [docs/performance.md](docs/performance.md) covers how to profile the port, measured fixes and
   open performance leads.
-- Useful environment variables: `WWHD_NO_AUDIO=1`, `WWHD_NO_GAMEPAD=1` (no second window), `WWHD_NO_CONTROLLERS=1` (SDL builds: ignore host game controllers), `WWHD_LANGUAGE=<code>` (console language: 1 English, 2 French, 5 Spanish, … — the USA/Asia disc carries English, French and Spanish; a language the game doesn't contain starts in English; with `WWHD_LANGUAGE_REGION=eu` or `jp` from a language source, docs/language-packs.md), `WWHD_RTL=0` / `1` (right-to-left text for Arabic and Hebrew packs off / forced on, docs/rtl-text.md),
+- Useful environment variables: `WWHD_NO_AUDIO=1`, `WWHD_NO_GAMEPAD=1` (no second window), `WWHD_NO_CONTROLLERS=1` (ignore host game controllers), `WWHD_LANGUAGE=<code>` (console language: 1 English, 2 French, 5 Spanish, … — the USA/Asia disc carries English, French and Spanish; a language the game doesn't contain starts in English; with `WWHD_LANGUAGE_REGION=eu` or `jp` from a language source, docs/language-packs.md), `WWHD_RTL=0` / `1` (right-to-left text for Arabic and Hebrew packs off / forced on, docs/rtl-text.md),
   `WWHD_DRC_MODE=window|pip|auto|off|gamepad`, `WWHD_FULLSCREEN=0|1` (the TV window starts windowed / in
   full screen this time instead of as it was left; that session's full screen is not remembered), `WWHD_ASPECT=16:9|window|16:10|21:9|32:9|<w:h>`,
   `WWHD_AUDIO_VOLUME=0..1` (the master volume the session starts at, whatever the Audio slider saved), `WWHD_AUDIO_OUTPUT=auto|tv|gamepad` (the host plays the TV's sound, plus the GamePad's in Off-TV Play: auto; or only one of them), `WWHD_SHADER_CACHE=<file>|0`, `WWHD_AO_MODE=0..2`, `WWHD_AO_HIRES=0|1`, `WWHD_FULL_LIGHT=0|1`, `WWHD_ANISO=0|1`, `WWHD_RES_SCALE=1|1.5|2|3`,
-  `WWHD_FXAA=0|1`, `WWHD_QUIT_PROMPT=0` (macOS: quit without asking, also during a game), `WWHD_INTERP=1`, `WWHD_INTERP_FPS=60|120|240` (frame interpolation at that rate),
-  `WWHD_INTERP_PACED=0|1`, `WWHD_TRUE60=1` (start values for the Graphics menu; they
+  `WWHD_FXAA=0|1`, `WWHD_INTERP=1`, `WWHD_INTERP_FPS=60|120|240` (frame interpolation at that rate),
+  `WWHD_INTERP_PACED=0|1`, `WWHD_TRUE60=1` (start values for the Graphics settings; they
   override the remembered choices); `WWHD_DISPLAY_HZ=n` replaces the detected display refresh rate
   that 120/240 fps are capped to (0: no cap); `WWHD_UNCAPPED=1` starts with the debug switch
   "Uncapped" on (no frame limit, no vsync; the game runs faster than real time);
@@ -666,14 +551,14 @@ The SDK reference is [docs/mod-sdk-v2.md](docs/mod-sdk-v2.md), the mod manager i
   console's 1024x1024 and uses much less GPU memory at 2x/3x, useful on weaker hardware; `WWHD_STATE_DIR=<dir>`
   stores save states elsewhere; `WWHD_FULL_SAVE_STATES=0|1` full or portable save states for this
   start; `WWHD_PORTABLE_LOAD=<file.wwstate>` loads that portable state (e.g. from a bug report) as
-  soon as a Quest Log is being played; `WWHD_RUMBLE=0|1` (SDL builds) start value for Controls > Rumble (overrides the remembered
+  soon as a Quest Log is being played; `WWHD_RUMBLE=0|1` start value for Controls > Rumble (overrides the remembered
   choice); `WWHD_LOG_RUMBLE=1` logs the game's motor requests and what the motors do.
   `WWHD_STRICT_MUL=0` turns off the GPU's 0×anything=0 multiply rule in shaders (on by default, as in
   Cemu; off only for performance comparisons, it brings back e.g. the black letter in the Rito mail sorting game).
 - Crashes and game halts write `captures/crash-<time>.log` (crash address, registers, the guest call
   chain, a host backtrace and the last log lines; useful for bug reports, it contains only addresses,
   function names, the file names of the program's modules and log text). A crash address outside the
-  game code names its module and offset (`in amdvlk64.dll+0x1A2A01`): a graphics driver, or an
+  game code names its module and offset (`in libvulkan_freedreno.so+0x1A2A01`): a graphics driver, or an
   overlay's Vulkan layer; the log lists the Vulkan layers at start (`[vulkan] layers:`).
 - Debugging aids (frame/draw dumps, traces, scheduler statistics) are documented next to their
   code: grep for `WWHD_` in `runtime/src`.
@@ -699,13 +584,8 @@ Tested with 167 GameCube saves across the whole story (100% and Any% routes).
 
 After building the game, setup offers **Preparing shaders**. It uses your own game files and a
 small state template supplied with the release to compile covered shaders and pipelines for your
-computer before you play. Preparation usually takes tens of seconds on a recent Mac; the time varies
-with your computer and graphics driver. The generated caches stay on your computer.
-
-On a Mac, where **Graphics → Renderer** lets you choose Metal or Vulkan, setup prepares shaders for
-both, one after the other on the same progress bar, so the game starts prepared with either renderer.
-If Vulkan cannot start on your Mac, Metal is still prepared and Vulkan is skipped with a short
-message. Windows, Linux and Android prepare Vulkan.
+device before you play. Preparation usually takes tens of seconds; the time varies with your
+device and graphics driver. The generated caches stay on your device.
 
 You can uncheck **Prepare shaders now**, or use `--skip-shader-prebuild` with terminal setup.
 On Android, Back skips the preparation screen. If preparation fails or the build has no template,
@@ -723,14 +603,14 @@ Caches live in the host settings folder's `shader-prebuild` directory, or
 **Help cover more scenes (issue #177):** **Settings → Graphics → Export shader template** saves a
 code-free `my-template.bin` (hashes and settings only, no shader code) from the shaders your game has
 recorded. Attach it to [issue #177](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/issues/177).
-Terminal commands for Windows, macOS, Linux and the AppImage are in the
+Terminal commands for Linux and the AppImage are in the
 [shader template guide](tools/shadercache/README.md#contributing-your-shader-template-players-issue-177).
 
-### Vulkan shader head start on Windows and Linux
+### Vulkan shader head start
 
 Local recording and preparation are available for developers and players who want to cover additional
-scenes. See the [shader-template maintainer guide](tools/shadercache/README.md) for the Windows and
-Linux commands and local template selection.
+scenes. See the [shader-template maintainer guide](tools/shadercache/README.md) for the Linux commands
+and local template selection.
 
 ## Optional: decompilation tools
 
@@ -754,43 +634,13 @@ call-graph stage additionally needs the decompilation built (`tww/build/GZLE01`)
 needs `ninja` and your own GameCube disc image of The Wind Waker (USA) as described in the tww
 README. `build/names.tsv` is derived from the game and stays on your machine.
 
-## Optional: decomp build (experimental)
-
-Instead of the recompiled game code, the port can also run the game's decompiled source. It is
-based on the public decompilation project **[ZeldaWWHDDecomp/wwhd](https://github.com/ZeldaWWHDDecomp/wwhd)**
-(a verified decompilation of The Wind Waker HD, included as the git submodule `decomp/`):
-`-DWWHD_DECOMP=ON`. Functions that aren't decompiled, and the
-libraries, are still recompiled from your own copy of the game (USA, version 0), so the decomp build
-needs your game files like the normal one. macOS only so far; the normal build stays the default and
-recommended way to play.
-
-```sh
-git submodule update --init decomp
-cmake -S . -B build/decomp -G Ninja -DWWHD_DECOMP=ON -DWWHD_RENDERER=METAL -DGEN_DIR=$PWD/build/gen-decomp
-# the first configure stops and prints the recompiler command for the decomp build's function list:
-python3 tools/recomp/recomp.py game/code/cking.rpx build/gen-decomp --decomp-hooks build/decomp/decomp/decomp_hooks.txt
-cmake -S . -B build/decomp && cmake --build build/decomp --target wwhd -j 4
-./build/decomp/wwhd
-```
-
-**In setup (development builds, macOS):** tick "Also build the decomp version (experimental)" in the setup
-window, or run `tools/Setup in Terminal.command --decomp`. Setup builds the normal game first, then a second
-version in which the decompiled game functions run as compiled source (10 to 30 minutes more, about 100 MB).
-Start it with "Start the decomp version instead of the normal game" in setup, or once with
-`Wind Waker HD --decomp`.
-
-What runs decompiled, the current status and how it is compared with the normal build:
-[docs/decomp-build.md](docs/decomp-build.md).
-
 ## Status
 
-The game is playable from start to finish (players have completed it) on macOS, Windows, Linux
-and Android, and bugs are fixed as they are reported (see the [changelog](CHANGELOG.md) and the
+The game is playable from start to finish (players have completed it) on Linux and Android, and bugs are fixed as they are reported (see the [changelog](CHANGELOG.md) and the
 [issues](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/issues)). Rendering is compared with
 Cemu side by side. It runs at the console's 30 fps or, with frame interpolation, at 60, 120 or
 240 fps (up to the display's refresh rate); true 60 fps is experimental. Known gaps: geometry
-shaders and rectangle primitives are not implemented yet (not encountered in the game so far),
-and the macOS app does not drive controller rumble yet.
+shaders and rectangle primitives are not implemented yet (not encountered in the game so far).
 
 ## Other platforms
 
@@ -817,7 +667,7 @@ support and the run/swim speed boost were adapted from or modelled on its work.
 
 The Android port (`android/`, the Android parts of the runtime, the single-screen view) is by
 [rhemfur](https://github.com/rhemfur), who also contributed the paced frame interpolation, the
-Vulkan presentation and feedback-image work, and Linux/Windows fixes.
+Vulkan presentation and feedback-image work, and Linux fixes.
 
 GPU address library, shader decompiler and a few reference structures are vendored from
 [Cemu](https://github.com/cemu-project/Cemu) (MPL-2.0, see `runtime/third_party/cemu/LICENSE.txt`);

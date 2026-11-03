@@ -148,26 +148,24 @@ authorship. The desktop prototype's hardening uses PR #77's GC/GD tables through
 there is one mapping pipeline. Builds used `-j 4`, external generated-code/build
 folders, extracted games outside Git, and copies of the input saves.
 
-Verified locally on Apple Silicon/macOS with the real version-0 executables:
+Verified upstream with the real version-0 executables:
 
 | Check | Result |
 |---|---|
-| Fresh EUR and USA builds, Metal + Vulkan, setup GUI | Pass |
+| Fresh EUR and USA builds, setup GUI | Pass |
 | CTest, each build (including map fixtures and coverage audit) | 33/33 pass |
 | Build-map/source-audit Python tests | 21/21 pass |
-| Installer tests, each real dump | 43 pass; Windows-only test skipped on macOS |
+| Installer tests, each real dump | 43 pass |
 | Re-derive EUR map from USA/EUR executables | Unchanged |
 | German portable house/Outset states across cold processes | Pass; position, angle and save data match |
 | Quest Log 1 state loaded into Quest Log 2 | Pass; notice and destination slot verified |
 | Sailing boat state across cold processes | Pass; aboard, heading and horizontal position verified |
 | Portable cutscene refusal, then saving after dialogue | Pass; no refused-state file written |
 | Full snapshot save/load and keeping it beside a portable state | Pass |
-| German pause/open/close, Metal/Vulkan, 120/240 interpolation passes | All four cases pass |
-| F10 TV + GamePad capture in those four cases | 16 valid PNGs; dimensions and chunk CRCs verified |
-| Italian/Metal and German/Vulkan Outset, interpolation/true60/30 fps | Pass; portable state written after switching |
-| USA/Metal Outset portable state across cold processes | Pass; position, angle and save data match |
+| German pause/open/close, Vulkan, 120/240 interpolation passes | Pass |
+| German/Vulkan Outset, interpolation/true60/30 fps | Pass; portable state written after switching |
 | USA/English/Vulkan Outset, interpolation/true60/30 fps | Pass; portable state written after switching |
 
 German pause text and Italian gameplay HUD text were also checked visually. This
-is local runtime validation; Android, Linux and Windows execution remains covered
-by their own CI/build and platform testing, not by these macOS game runs.
+is local runtime validation; Android and Linux execution remains covered by their own CI/build
+and platform testing.

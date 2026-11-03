@@ -29,7 +29,7 @@ families. Switching takes effect immediately, including cached message text.
 
 ## Options
 
-In the settings overlay's **Controls** tab (and the Controls window on macOS), saved in
+In the settings overlay's **Controls** tab, saved in
 `controls.json`:
 
 | Option | Choices | Default |

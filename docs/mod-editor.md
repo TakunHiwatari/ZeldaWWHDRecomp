@@ -13,17 +13,13 @@ scenes and quests ([SDK v2](mod-sdk-v2.md)). The examples
 
 ## Starting it
 
-Start the game with `--editor`, for example from a terminal (`wwhd --editor`, on Windows `wwhd.exe --editor`)
-or from a shortcut with that option added. The program in the release folder passes it on to the game, so this
-works too:
-
-- Windows: `"Wind Waker HD.exe" --editor`
-- macOS: `open "Wind Waker HD.app" --args --editor`
-- Linux: `./wind-waker-hd --editor`
+Start the game with `--editor`, for example from a terminal (`wwhd --editor`) or from a shortcut with that
+option added. The program in the release folder passes it on to the game, so `./wind-waker-hd --editor`
+works too.
 
 A normal start has no editor at all: nothing that players see.
 
-The game program (`bin/wwhd`, on Windows `bin\wwhd.exe`, in the game's data folder) can be started from
+The game program (`bin/wwhd`, in the game's data folder) can be started from
 any folder: it finds its data folder from its own location and works there, as when the launcher starts
 it. `--game`, `--save` and `WWHD_` settings with relative paths still mean the folder you started it in;
 `--data-dir <folder>` names the data folder explicitly.
@@ -96,7 +92,7 @@ panel to make them tabs of one place, or into the picture to let it float on its
 between panels to resize them. The layout is remembered. **Reset layout** in the toolbar puts every panel
 back in its default place.
 
-To select more than one actor, hold Ctrl (Cmd on a Mac) or Shift while clicking labels in the picture or
+To select more than one actor, hold Ctrl or Shift while clicking labels in the picture or
 names in the Outliner. Dragging the handle then moves them all (one Undo step). **Ctrl+C** copies the
 selected actors and **Ctrl+V** pastes them where the camera looks, with ids and flags of their own; that
 also works in another room or on another island.
@@ -123,7 +119,7 @@ before.
 | mouse wheel | | change the speed |
 | click | | select an actor, or place the chosen new one |
 | Esc | | cancel placing, a handle drag or a quest connection; with nothing to cancel: Settings |
-| Ctrl+Z / Ctrl+Y (Cmd on a Mac) | | undo / redo |
+| Ctrl+Z / Ctrl+Y | | undo / redo |
 | Ctrl+D | | duplicate the selected actor |
 | Ctrl / Shift + click | | select more than one actor |
 | Ctrl+C / Ctrl+V | | copy the selected actors / paste them where the camera looks (in the Quests window: the selected step; in the Scenes window: the selected steps) |
@@ -887,8 +883,7 @@ or newer.
 
 1. Start the game with `--editor --mcp` and open **Settings → Editor → Claude / MCP**.
 2. Press **Copy config for Claude Desktop**.
-3. In Claude Desktop open **Settings → Developer → Edit Config**. This opens `claude_desktop_config.json`
-   (macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`). Paste the copied text
+3. In Claude Desktop open **Settings → Developer → Edit Config**. This opens `claude_desktop_config.json`. Paste the copied text
    as the whole file, or, if it has other servers already, add the `"wwhd-editor"` entry to its
    `"mcpServers"`:
 
@@ -906,8 +901,8 @@ or newer.
 
 4. Quit Claude Desktop completely and start it again. The editor's tools appear under its connectors.
 
-The header is written as `Authorization:${WWHD_EDITOR_AUTH}` with the token in `env` on purpose: Claude
-Desktop on Windows doesn't quote arguments with spaces, and the token stays out of the list of running
+The header is written as `Authorization:${WWHD_EDITOR_AUTH}` with the token in `env` on purpose: some
+clients don't quote arguments with spaces, and the token stays out of the list of running
 programs. Because the token is kept, this config keeps working across restarts until you press **New
 token**.
 

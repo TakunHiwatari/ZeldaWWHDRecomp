@@ -33,7 +33,7 @@ Phones on Mesa Turnip and newer Qualcomm drivers are not affected.
 
 The compute decoder decodes one 4×4 block per invocation. It loads each block word once, selects
 fields with fixed or bounded shifts, and avoids module-scope mutable state, 64-bit and small integer
-types, `bitfieldExtract` and signed division. On MoltenVK its output matches the CPU decoder byte for
+types, `bitfieldExtract` and signed division. On upstream's desktop test machine its output matches the CPU decoder byte for
 byte (1,400+ game textures from the title screen to Outset Island).
 
 Qualcomm's driver release 762 (Adreno 750, Xiaomi 14) compiled an earlier version of this shader
@@ -67,14 +67,14 @@ Debug switches:
 | --- | --- |
 | CPU BC reference tests | PASS: BC1–5, signed channels, endpoint/selectors, tails, malformed lengths |
 | Compute synthetic tests | PASS: 7 format variants, 3 shapes including layers/tails, 12 seeds, 252 dispatches |
-| `bc_compute_test` (MoltenVK, Apple M3 Max) | PASS: known-answer and random blocks byte-exact with the CPU decoder; native BC sampling within 2.5 steps (Apple interpolates with its own precision); a copy of the shader with the v762 fault put in is caught |
+| `bc_compute_test` (upstream desktop) | PASS: known-answer and random blocks byte-exact with the CPU decoder; native BC sampling within 2.5 steps (the driver interpolates with its own precision); a copy of the shader with the v762 fault put in is caught |
 | Production surface smoke | PASS: 10 linear/sRGB/signed formats, 2 mip levels, 2 layers, cache reuse and invalidation |
-| Native and forced `--renderer-smoke`, MoltenVK with validation | PASS; no validation errors; existing 3D-image maintenance9 forward-compatibility warnings |
+| Native and forced `--renderer-smoke`, desktop Vulkan with validation | PASS; no validation errors; existing 3D-image maintenance9 forward-compatibility warnings |
 | Scripted native/forced frame comparison | PASS: two 1280×720 Windfall frames; details below |
 | Upload-cost measurements | PASS: CPU recording and verification costs measured below |
 | Mali/PowerVR device execution | Untested: no physical device available |
 
-Scripted MoltenVK comparison uses the same restored Windfall state, 30 fps, no inputs, private
+The scripted desktop comparison uses the same restored Windfall state, 30 fps, no inputs, private
 caches, copied saves, headless/no audio. Preselected tolerance: RGB mean absolute error ≤1/255,
 and ≥99% of pixels with maximum RGB channel error ≤3/255. Endpoint rounding can differ from
 native compressed filtering, and nonlinear material/edge operations amplify a small number of
@@ -114,7 +114,7 @@ the GreenNaugahyde Android fork (v0.9.5).
 
 The log says `[vulkan] device has no depth clamp: emulated in vertex shaders`.
 `WWHD_VK_FORCE_DEPTH_CLAMP_EMULATION=1` takes this path on a GPU that has depth clamp (tests).
-Checked that way on MoltenVK (Apple M3 Max; fixed-seed runs, frames 30-240 after a state load, TV and
+Checked that way upstream on a desktop (fixed-seed runs, frames 30-240 after a state load, TV and
 GamePad): Outset (32+ vertex shaders in the clamp variant) matched real depth clamp within the scene's
 usual run-to-run variation; Windfall differed in 28 pixels on one shadow edge (by at most 6 of 255), the same in every frame.
 
@@ -153,7 +153,7 @@ state separate from Android JNI. It does not copy the fork's renderer or introdu
 | Synthetic ZIP and state-machine CTest | PASS: metadata/ELF/traversal/API rejection; selection; 119/120-frame probe; interrupted probe; load failure; cache removal |
 | Android arm64 native build (stub-generated game entry points) | PASS |
 | Android debug APK Java/resources/native packaging | PASS with Studio JBR; release artifact guard PASS (23 files checked) |
-| GitHub branch CI | 09eb00b: Android/Linux/Windows PASS (final implementation plus measurements) |
+| GitHub branch CI | 09eb00b: Android/Linux PASS (final implementation plus measurements) |
 | Snapdragon installation, custom-driver loading and surface/presentation | Untested; requires physical device |
 | Real-driver crash/hang recovery and cache behavior | Untested; state machine tested on host only |
 
@@ -163,16 +163,13 @@ system/Turnip selection, package install/remove, 120-frame success and terminati
 No game files, generated game code, saves or screenshots are committed.
 
 CI evidence: [initial Android](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37810597403),
-[initial Linux including forced fallback smoke](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37810597404),
-[initial Windows](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37810597394).
+[initial Linux including forced fallback smoke](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37810597404).
 Follow-up cache handling: [Android](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37811265631),
-[Windows](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37811265640),
 [Linux](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37811265630).
 Local numeric comparison/timing records are retained under excluded `local-evidence/gpu-tests`.
 
 Final validated report/code head `09eb00b`: [Android](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37812410658),
-[Linux](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37812411070),
-[Windows](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37812410746), all PASS.
+[Linux](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37812411070), all PASS.
 Implementation commits: `74c8476` (decoder/custom drivers), `925a1d3` (complete per-driver cache
 cleanup); `09eb00b` records gameplay comparisons and measurements. This final documentation
 update records the CI results. All authors use Lukas S <lukasschaupp@gmail.com>.

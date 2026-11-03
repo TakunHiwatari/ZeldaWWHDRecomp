@@ -2,9 +2,6 @@
 
 Press Esc (or F1) to open Settings. With a captured mouse, the first Esc frees the mouse and a
 second one opens Settings. On a controller, press Home or hold Select / Minus.
-On macOS, Cmd+, (or **Settings…** in the app menu) also opens and closes Settings. This
-shortcut is fixed: it is not listed in Shortcuts, and it still opens Settings if you bind Cmd+,
-to another action.
 Use the D-pad or left stick to navigate, A to select, B to go back or close,
 and L / R to switch tabs.
 
@@ -63,19 +60,14 @@ trace output stops after about 512 KiB. Restart to capture another session.
 navigation, so the original scrolling behavior can be tested. Normally leave it
 unset: mouse handoff stays enabled by default.
 
-On Windows, put a file named `menu-diagnostics.bat` beside `Wind Waker HD.exe` (the program you
-normally start), containing:
+To capture both, start the game from a terminal in the release folder:
 
-```bat
-@echo off
-cd /d "%~dp0"
-set "WWHD_OVERLAY_TRACE=1"
-set "WWHD_OVERLAY_MOUSE_HANDOFF=0"
-"Wind Waker HD.exe"
+```sh
+WWHD_OVERLAY_TRACE=1 WWHD_OVERLAY_MOUSE_HANDOFF=0 ./wind-waker-hd
 ```
 
-Double-click it to launch the game. Use the stick once and release it, open Settings with Esc or F1, click
+Use the stick once and release it, open Settings with Esc or F1, click
 an option, then scroll down with the mouse wheel. Wait a few seconds, quit, and attach
-`captures\wwhd.log` from the game's data folder to the issue. Keep the session around two minutes or
-less. The variables apply only to this launch; starting `Wind Waker HD.exe` normally restores the
+`captures/wwhd.log` from the game's data folder to the issue. Keep the session around two minutes or
+less. The variables apply only to this launch; starting `wind-waker-hd` normally restores the
 defaults.

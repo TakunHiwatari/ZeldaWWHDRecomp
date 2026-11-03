@@ -12,8 +12,8 @@ render-thread CPU milliseconds per frame, medians, IQRs and paired differences.
 This fixture measures 200 rectangles; it does not establish texture-upload or
 large-text performance.
 
-The planned campaign is three paired baseline/HUD runs on Metal and three on
-Vulkan: twelve measured runs total, plus the runner's warm-up for each renderer.
+The planned campaign is three paired baseline/HUD runs on Vulkan: six measured runs total, plus
+the runner's warm-up.
 Start timing only below a one-minute load of 12 with no other game or benchmark.
 Use copied saves, private caches, no audio, four build jobs, and at least 15 GiB
 free disk. Keep measurements and private frame dumps out of packages and commits.

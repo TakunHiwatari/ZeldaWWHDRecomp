@@ -133,7 +133,7 @@ slot, sem criar uma segunda imagem completa. Armazenamento lento pode prolongar 
 mantém a compressão rápida em segundo plano. Todas as versões novas carregam estados v3 de streaming
 e estados rápidos v1/v2 de qualquer plataforma; versões antigas rejeitam v3.
 
-**Método para salvar estados completos:** Em Save states, escolha **Auto** (padrão), **Streaming** ou **Fast**. Auto usa streaming com menos memória no Android e a compressão rápida existente em segundo plano no Windows, macOS e Linux, inclusive para Crash Recovery. A opção fica como `auto`, `streaming` ou `fast` em `full_save_path.cfg`, junto de `full_save_states.cfg` na pasta de estados. Todas as versões novas carregam estados v3 de streaming com qualquer opção; estados antigos compatíveis continuam legíveis.
+**Método para salvar estados completos:** Em Save states, escolha **Auto** (padrão), **Streaming** ou **Fast**. Auto usa streaming com menos memória no Android e a compressão rápida existente em segundo plano no Linux, inclusive para Crash Recovery. A opção fica como `auto`, `streaming` ou `fast` em `full_save_path.cfg`, junto de `full_save_states.cfg` na pasta de estados. Todas as versões novas carregam estados v3 de streaming com qualquer opção; estados antigos compatíveis continuam legíveis.
 
 **Alguma coisa não funciona.**
 Abra uma [issue](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/issues) com o modelo do dispositivo Android,

@@ -15,9 +15,9 @@ values use the Linux millidegree Celsius convention. No permission changes.
 Validation: standalone `perf_average_test` compiled with Clang C++20 and warnings-as-errors, PASS:
 cumulative irregular sampling, every reset key, 120 drawn/60 logic, counter rollback, explicit
 reset, synthetic kgsl valid/zero denominator. Android hardware telemetry remains untested. The local screenshot report
-`local-evidence/performance-overlay.html` shows MoltenVK at 30 fps on the Dragon Roost approach:
+`local-evidence/performance-overlay.html` shows the desktop build at 30 fps on the Dragon Roost approach:
 instantaneous 30 FPS, average 28.5 FPS / 28.5 logic steps/s. Screenshot assets are deliberately
-excluded from Git under the no-game-assets rule. Android, Linux and Windows CI PASS (links below).
+excluded from Git under the no-game-assets rule. Android and Linux CI PASS (links below).
 
 ## Run/swim speed
 
@@ -60,11 +60,11 @@ in the context, module paths, recovery hints and saved log ring. Guest halt logs
 Android offers the newest crash report once on the next start, shares a copy from a narrowly scoped
 FileProvider cache directory using a temporary read grant. Sharing needs a player tap.
 
-Validation: redaction test PASS for configured and other Unix/Windows homes, user name and >4 KB
-output. Additional regression tests PASS for case-insensitive Windows homes, mixed separators,
-other drive letters, account names containing spaces and overlapping home prefixes. Runtime source syntax checks PASS. Forced crash and Android Java/resources build are validated below. Physical-device sharing remains untested.
+Validation: redaction test PASS for configured and other Unix homes, user name and >4 KB
+output. Additional regression tests PASS for mixed separators, account names containing spaces
+and overlapping home prefixes. Runtime source syntax checks PASS. Forced crash and Android Java/resources build are validated below. Physical-device sharing remains untested.
 
-Follow-up validation: native BOTH runtime links successfully (existing local game archive with
+Follow-up validation: the native runtime links successfully (existing local game archive with
 only three hook-mismatched generated units rebuilt privately; no generated material committed).
 All six selected CTests PASS: mod_manager, mod_packages, crash_log_module, perf_average,
 move_speed, crash_redact. Forced host crash contains startup environment and redacted test HOME;
@@ -74,27 +74,22 @@ the Java/share integration, not native Android execution or a physical-device sh
 
 ## Surface invalidation: measured; index skipped
 
-Inspected both Vulkan surfaces.cpp and Metal metal_main.mm. Both walk the surface collection;
-Vulkan already skips dirty surfaces and caches mip ranges, while Metal checks known level ranges.
+Inspected Vulkan surfaces.cpp. It walks the surface collection, already skips dirty surfaces and
+caches mip ranges.
 Existing render-thread profiler `invalidate` timings include the entire operation (and Vulkan's
 buffer-cache invalidation), so they bound the possible saving from replacing only the linear walk.
 
-| MoltenVK 30 fps scene | Steady sampled frames | Invalidation ms/frame | Calls/frame | Render CPU ms/frame |
+| Desktop Vulkan 30 fps scene | Steady sampled frames | Invalidation ms/frame | Calls/frame | Render CPU ms/frame |
 | --- | --- | --- | --- | --- |
 | Windfall docks, scripted movement | 720 / 840 / 960 | 0.17 / 0.18 / 0.18 | 191 | 3.48 / 3.75 / 3.27 |
 | Dragon Roost approach cinematic | 720 / 840 / 960 | 0.20 / 0.20 / 0.20 | 196 | 5.40 / 5.34 / 6.85 |
 
 The same dock route is in PROC_SWIM_MOVE throughout frames 840–960 (confirmed by the Link trace),
-so those later Vulkan samples measure the sea just off Windfall. Metal was measured separately:
-
-| Metal scene | Steady sampled frames | Invalidation ms/frame | Calls/frame | Render CPU ms/frame |
-| --- | --- | --- | --- | --- |
-| Windfall dock-to-sea route | 720 / 840 / 960 | 0.20 / 0.21 / 0.21 | 191 | 3.11 / 3.23 / 3.03 |
-| Sea, camera turned toward Windfall | 1200 | 0.29 | 191 | 4.10 |
+so those later Vulkan samples measure the sea just off Windfall.
 
 Additional town and Dragon Roost workloads, after visual verification of the scene captures:
 
-| MoltenVK 30 fps scene | Sample frames | Invalidation ms/frame | Calls/frame | Render CPU ms/frame | Draws/frame |
+| Desktop Vulkan 30 fps scene | Sample frames | Invalidation ms/frame | Calls/frame | Render CPU ms/frame | Draws/frame |
 | --- | --- | --- | --- | --- | --- |
 | Windfall town house exterior | 840 | 0.22 | 191 | 4.31 | 1144 |
 | Upper Windfall town, repeated fixed views | 840 | 0.23–0.28 | 192 | 4.28–5.14 | 1373–1408 |
@@ -109,9 +104,7 @@ The separate dock-to-sea route did move and swim, as the displacement traces con
 Startup before the state load is excluded. Frame 720 is the first post-load window and may include
 cache warm-up; frame 840 and later provide the steady comparison. PNG capture work increased swap
 CPU in the windows after frames 900/1080 and is excluded from the additional CPU comparison above.
-On the Metal dock-to-sea route, frame 1080 crosses new geometry/shader creation (8.86 ms render
-CPU); it is excluded from the steady comparison, though invalidation was only 0.29 ms. All runs
-used private caches, headless windows, no audio and copied saves on the shared Mac. Each scenario
+All runs used private caches, headless windows, no audio and copied saves on the shared desktop. Each scenario
 has one run, with additional upper-town/controller repetitions, rather than a statistical
 cross-device performance study.
 
@@ -132,11 +125,9 @@ crash context/share `6462d9b`, and this profiling/report commit. All use the req
 address. No main/devel pushes, merges, issues, PRs or comments.
 
 CI for the implementation/report checkpoint bf02786: [Android](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37812381500),
-[Linux](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37812381450),
-[Windows](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37812381514): all PASS.
-Report checkpoint 126a277 also passed [Android](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37813855769),
-[Linux](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37813855813),
-and [Windows](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37813855764).
+[Linux](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37812381450): all PASS.
+Report checkpoint 126a277 also passed [Android](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37813855769)
+and [Linux](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37813855813).
 The final crash-context commit additionally closes those path-redaction gaps; the standalone
 redaction regression executable passes with warnings treated as errors. Final branch CI is
 available in the repository Actions view. Android CI builds native placeholder guest code

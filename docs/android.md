@@ -202,7 +202,7 @@ slot, avoiding a second full memory image. Slow storage can make this pause long
 the existing fast path with background compression. All new builds load streaming v3 and fast v1/v2
 states from any platform; old builds reject v3 states.
 
-**Full-state save path:** In Save states, choose **Auto** (default), **Streaming** or **Fast**. Auto uses less-memory streaming on Android and the existing fast background-compression path on Windows, macOS and Linux, including Crash Recovery. The choice is stored as `auto`, `streaming` or `fast` in `full_save_path.cfg` beside `full_save_states.cfg` in the states folder. All new builds load v3 streaming states regardless of this setting; compatible legacy states remain readable.
+**Full-state save path:** In Save states, choose **Auto** (default), **Streaming** or **Fast**. Auto uses less-memory streaming on Android and the existing fast background-compression path on Linux, including Crash Recovery. The choice is stored as `auto`, `streaming` or `fast` in `full_save_path.cfg` beside `full_save_states.cfg` in the states folder. All new builds load v3 streaming states regardless of this setting; compatible legacy states remain readable.
 
 **What happens when my Android device runs low on memory?**
 The game frees memory it can rebuild, so Android is less likely to close it: spare upload buffers,

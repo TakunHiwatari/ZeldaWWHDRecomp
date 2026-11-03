@@ -19,7 +19,7 @@ register because the game needs an almost fully tilted stick. The range applies
 after the dead zone: the stick's tilt is multiplied by the range and capped at
 full deflection, keeping its direction, so diagonals keep their angle. A stick
 that only reaches 90% needs about 112% to reach full deflection. Both sliders
-sit below the dead zone in the Controls tab and in the macOS Controls window, take
+sit below the dead zone in the Controls tab, take
 effect immediately and are saved as `left_stick_range` and `right_stick_range`
 in the controls file's `options` (stored as factors, 1.0 to 1.5). Files without
 these keys load at 100%; values outside the range are clamped.
@@ -65,8 +65,7 @@ The controller then keeps **its own buttons**. **Controls > Bindings for** choos
 drawing (or the list) edits: *All controllers* (the shared buttons every other controller uses) or
 one controller, with **Give it its own buttons** / **Use the shared buttons**. The keyboard is always
 shared. A controller is recognised by its SDL GUID and name, then by its GUID alone (the same model
-under another name), then by its name alone (the same model on another connection, and the macOS
-app, which has no GUIDs).
+under another name), then by its name alone (the same model on another connection).
 
 **Controls > Controller details...** lists what the system reports about each connected controller:
 vendor and product IDs, GUID, connection, battery, rumble motors, motion sensors, lights, buttons and
@@ -141,12 +140,10 @@ or with remote play. It is off by default and saved with your controls. The chan
 
 - Only controllers are affected. Keyboard keys and mouse buttons are still released when the
   game loses the focus, and they reach the game only while it is focused again.
-- Rumble keeps working in the background on Windows and Linux. The macOS app does not drive
-  controller rumble yet.
+- Rumble keeps working in the background.
 - A controller press in the background never opens Settings. If Settings is already open, the
   controller can still navigate and close it. Other controller shortcuts work as they do with
   the focus.
-- On macOS this needs macOS 11.3 or later.
 - With Steam Input turned on for the game, Steam may still send controller input only to the
   focused window. Turn Steam Input off for the game if background input does not work.
 - Android does not have this option: the app is either in front or paused. Handhelds with a
@@ -154,7 +151,7 @@ or with remote play. It is off by default and saved with your controls. The chan
 
 ## Mouse and keyboard
 
-On Windows, Linux and macOS, click a key or alternate-key field in **Controls**,
+Click a key or alternate-key field in **Controls**,
 then press a mouse button or scroll the wheel. The same slots accept keyboard
 keys, so you can keep a keyboard alternative. Mouse inputs are unbound by default.
 Their stable IDs in the `keyboard` section of `controls.json` are:
@@ -186,27 +183,12 @@ or other SDL mice.
 Turn that option off to use wheel bindings. When left click is bound, it replaces
 the mouse camera's automatic “fire the aimed item” action. Middle click releases
 the pointer only when `Mouse3` is unbound; with it bound, use Escape to release.
-On macOS, unbound side buttons also retain their pointer-release behavior.
 The mouse gyro still receives movement independently of button bindings.
 
 A useful manual setup is left click = B, right click = R, and middle click =
 right-stick click (first person, with that mod enabled), with WASD and the remaining keyboard bindings.
 No preset is applied automatically. A mouse input assigned to Screenshot keeps
 the existing screenshot-shortcut priority over game actions sharing that input.
-
-## Nintendo controllers on macOS
-
-Switch Pro, paired Joy-Cons and SNES-style Nintendo controllers use physical
-button positions for **By position (Nintendo)**. **Automatic** follows their
-printed letters and keeps the original Nintendo prompts. Single Joy-Cons use
-their sideways face-button positions.
-
-If you previously swapped A/B and X/Y by hand to work around the macOS issue
-(#181), select **Input > Face buttons > By position (Nintendo)** or **Automatic**
-once after updating. The old workaround appears as **By label (Xbox)**; saved
-manual bindings are preserved because that preset may be intentional or shared
-with another controller. A connected Nintendo pad with that exact manual pattern
-logs a reminder. Other custom bindings are kept.
 
 ## Input diagnostics
 

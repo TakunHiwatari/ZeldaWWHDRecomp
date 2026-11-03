@@ -14,7 +14,7 @@ Auto follows the game’s item, collection/pause, map/sea-chart, bag and prompt 
 and ordinary cutscenes do not open PiP. Menus routed to the TV in Pro Controller mode do not open it
 on the GamePad. The port only reads this state and does not open, close or alter the game’s menus.
 
-Cmd+G (Ctrl+G with the SDL host) toggles the **pin** in auto, including while a menu is already open.
+Ctrl+G toggles the **pin** in auto, including while a menu is already open.
 The pin keeps PiP visible after closing a menu. During an Off-TV transition the pin is retained;
 the full-size GamePad picture takes precedence until the game returns to TV. In other modes the
 shortcut keeps its usual show/hide behavior. PiP corner, size, opacity and touch mapping are shared
@@ -49,7 +49,6 @@ and present dumps retain their own capture path.
 
 In Gaming Mode, the GamePad screen defaults to **Picture-in-picture** and the game starts
 in **Full screen**, unless you already saved a choice or supplied a launch override.
-This also applies to the Windows build through Proton when the gamescope session is detected.
 Desktop Mode keeps its existing defaults.
 
 Change **View** under **Settings → Display → GamePad screen**, or change **Full screen**
@@ -88,7 +87,7 @@ below are canonical USA addresses and are translated through `GD()` for regional
 The state is published as atomic host-only flags. The renderer does not read guest memory. There
 are no guest writes or injected inputs. Outside auto, the reader exits before guest reads unless
 the existing optional Plus pause view is pending or active. The former GPU sampling and waits are
-gone from both Metal and Vulkan. The luma functions used by FXAA remain part of antialiasing.
+gone. The luma functions used by FXAA remain part of antialiasing.
 
 Unit tests: `auto_pip`, `auto_pip_pause`, `auto_pip_eu`, `gamepad_ui_state`, `display_fallback`, and `stereo_pointer`.
 The policy tests use both the identity map and the shipped EU map. The reader test maps a synthetic

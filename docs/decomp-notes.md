@@ -135,9 +135,9 @@ game's swap interval 2 becomes N+1 flips per step. A frame that is ready on time
 vsync; a late one flips as soon as it is ready instead of waiting for the next vsync, and a flip
 more than one 59.94 Hz vsync late moves the grid to it (`gx2/vsync_pacing.h`, issue #125: on the
 fixed grid a computer drawing 55 frames a second got 30 at 60 fps). The drawn rate is capped to what the display
-shows when presentation waits for its vsync (Metal, Vulkan FIFO): 240 fps on a 120 Hz display draws
-120, on a 60 Hz one 60 (`interp::output_fps`; the hosts report the refresh rate: NSScreen
-maximumFramesPerSecond, SDL's display mode, Android's Display, which the game asks for a faster
+shows when presentation waits for its vsync (Vulkan FIFO): 240 fps on a 120 Hz display draws
+120, on a 60 Hz one 60 (`interp::output_fps`; the hosts report the refresh rate: SDL's display
+mode, Android's Display, which the game asks for a faster
 mode at 120/240 fps).
 
 Paced ("Keep game speed", on by default at 120/240 fps): the logic pass plans the step's in-between
@@ -171,7 +171,7 @@ the blended camera. Models without a previous tick (spawned, teleported) use the
 
 ## True 60 fps (runtime/src/true60.cpp, true60_link.cpp)
 
-Link and the camera at 60 steps per second ("true 60", Graphics menu / key 7 / `WWHD_TRUE60=1`;
+Link and the camera at 60 steps per second ("true 60", Settings → Graphics / key 7 / `WWHD_TRUE60=1`;
 exclusive with interpolation). Experimental, off by default.
 
 ### Design: the full pass is the 30 fps step, the half pass a preview
@@ -805,7 +805,7 @@ Tried without gain: raising the file-window cap from 400 to 1,000 candidates (+0
 runtime).
 
 
-## Gameplay mods (runtime/src/mods/, Gameplay menu)
+## Gameplay mods (runtime/src/mods/, Gameplay settings)
 
 All off by default; hooks in `tools/recomp/hooks_mods.txt`. Test switches `WWHD_MOD_*`, traces
 `WWHD_MODS_TRACE`, test aids `WWHD_TEST_RSTICK` / `WWHD_RSTICK`, `WWHD_TEST_MOUSE`,
@@ -829,7 +829,7 @@ to 7.36°/step over 10 steps and eases out over 4 steps plus a tail; the direct 
 frames; quick doors 78; fast scene changes 166; both 74 (the ≈34-frame wait for the new scene's
 archives is not shortened).
 
-## Aspect ratio (runtime/src/aspect.cpp, Graphics menu "Aspect ratio", `WWHD_ASPECT`)
+## Aspect ratio (runtime/src/aspect.cpp, Settings → Graphics "Aspect ratio", `WWHD_ASPECT`)
 
 The game draws a 16:9 screen of 1280x720 guest pixels. Other aspect ratios keep the guest sizes and
 change three things.
@@ -850,7 +850,7 @@ field of view, `fovy' = 2 atan(tan(fovy/2) * (16/9)/A)`). Only standard values a
 or one we stored), so special aspects (demo cameras) pass through. Particles read `view.mAspect`
 (JPADrawInfo) and see the new value.
 
-**Render targets** (metal_surfaces.mm): screen-shaped buffers (w/h within 3% of 16:9, 1920x1080
+**Render targets** (`gfx/vulkan/surfaces.cpp`): screen-shaped buffers (w/h within 3% of 16:9, 1920x1080
 down to 60x33, not the GamePad's 854x480 chain, no arrays/mips) are allocated `A/(16/9)` times wider
 (or `(16/9)/A` taller) on top of the internal resolution. Viewports/scissors and texture coordinates
 already go through the per-surface `sx`/`sy`, so every full-screen pass lines up. The factor is
