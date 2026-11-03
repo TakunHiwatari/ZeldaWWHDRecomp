@@ -13,8 +13,6 @@ licenses). This check rejects, by name and by content:
     tools/shadercache/template.bin is allowed (hashes, registers and typed state only);
   - in every text file: a 32-hex-digit string (the shape of a Wii U key; SHA-256 sums are 64 digits
     and git hashes 40, which do not match).
-The Windows release's tools/python/ (the official embeddable Python) must hold exactly the files listed
-in tools/release/python-windows-files.json, each with its listed SHA-256.
 An AppImage tree (a folder with AppRun at its root, e.g. the extracted squashfs-root) must carry the
 AppImage runtime's license texts (tools/release/appimage-runtime-licenses, copied by appimage.py)
 unchanged in third-party-licenses/.
@@ -31,7 +29,6 @@ import struct
 import sys
 import zipfile
 import zlib
-import xml.etree.ElementTree as ET
 
 BAD_NAME = [
     (re.compile(r"(^|/)code_\d+\.c$"), "generated game code"),
@@ -55,34 +52,6 @@ TEXT_EXT = {".py", ".txt", ".md", ".json", ".sh", ".command", ".bat", ".ps1", ".
 KEYLIKE = re.compile(rb"(?<![0-9A-Fa-f])[0-9A-Fa-f]{32}(?![0-9A-Fa-f])")
 # a function body as tools/recomp/recomp.py emits it (stubgen placeholders call ppc_unimplemented)
 GEN_CODE = re.compile(rb"void f_[0-9A-F]{8}\(Cpu\* __restrict c\) \{\n")
-
-
-PYTHON_FILES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "python-windows-files.json")
-PYTHON_FILES_ARM64 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "python-windows-arm64-files.json")
-PYTHON_DIR = re.compile(r"(?:^|/)tools/python/(.+)$")
-
-
-def python_files(path):
-    """The file list of the embeddable Python this release must ship: the ARM64 one in a windows-arm64
-    release (its name: WindWakerHD-<version>-windows-arm64[.zip])."""
-    return PYTHON_FILES_ARM64 if "windows-arm64" in os.path.basename(os.path.normpath(path)) else PYTHON_FILES
-
-
-def check_python(name, data, seen, problems, files=PYTHON_FILES):
-    """tools/python/...: only the pinned embeddable Python's own files, unmodified. Returns True when it was one."""
-    m = PYTHON_DIR.search(name.replace("\\", "/"))
-    if not m:
-        return False
-    with open(files) as f:
-        expected = json.load(f)["files"]
-    rel = m.group(1)
-    if rel not in expected:
-        problems.append("%s: not a file of the pinned embeddable Python" % name)
-    elif hashlib.sha256(data).hexdigest() != expected[rel]:
-        problems.append("%s: differs from the pinned embeddable Python" % name)
-    seen.add(rel)
-    return True
-
 
 
 # Fetch provenance stores two uint64 identities (Vulkan and Metal) plus a
@@ -227,86 +196,6 @@ def validate_code_free_template(data):
         for value in array(pipeline["strides"], 16): number(value, 0, 65535)
 
 
-def windows_manifests(data):
-    """Read actual RT_MANIFEST resources, never accept XML merely appended to a PE."""
-    def unpack(fmt, offset):
-        if offset < 0 or offset + struct.calcsize(fmt) > len(data):
-            raise ValueError('truncated PE resource')
-        return struct.unpack_from(fmt, data, offset)[0]
-    u16 = lambda offset: unpack('<H', offset)
-    u32 = lambda offset: unpack('<I', offset)
-    if data[:2] != b'MZ': raise ValueError('not a Windows executable')
-    pe = u32(0x3c)
-    if data[pe:pe+4] != b'PE\0\0': raise ValueError('invalid PE signature')
-    optional = pe + 24
-    magic = u16(optional)
-    if magic not in (0x10b, 0x20b): raise ValueError('unknown PE optional header')
-    directory_offset = 112 if magic == 0x20b else 96
-    if u16(pe+20) < directory_offset+24 or u32(optional+directory_offset-4) < 3:
-        raise ValueError('truncated PE data directories')
-    directory = optional + directory_offset
-    resource_rva, resource_size = u32(directory+16), u32(directory+20)
-    sections = optional + u16(pe+20)
-    section_count = u16(pe+6)
-    if not 0 < section_count <= 96 or not resource_rva or resource_size < 16:
-        raise ValueError('missing PE resources')
-    def file_offset(rva, size=1):
-        for i in range(section_count):
-            section = sections + 40*i
-            va, raw_size, raw = u32(section+12), u32(section+16), u32(section+20)
-            if va <= rva and rva-va+size <= raw_size:
-                offset = raw+rva-va
-                if offset+size <= len(data): return offset
-        raise ValueError('unmapped PE resource')
-    root = file_offset(resource_rva, resource_size)
-    def entries(relative):
-        if relative+16 > resource_size: raise ValueError('invalid resource directory')
-        start = root+relative
-        count = u16(start+12)+u16(start+14)
-        if count > 4096 or relative+16+8*count > resource_size:
-            raise ValueError('invalid resource entries')
-        return [(u32(start+16+8*i), u32(start+20+8*i)) for i in range(count)]
-    manifests = []
-    for kind, type_child in entries(0):
-        if kind != 24: continue
-        if not type_child & 0x80000000: raise ValueError('invalid manifest type')
-        for identifier, id_child in entries(type_child & 0x7fffffff):
-            if identifier != 1 or not id_child & 0x80000000:
-                raise ValueError('application manifest must use resource ID 1')
-            for language, leaf in entries(id_child & 0x7fffffff):
-                if leaf & 0x80000000 or leaf+16 > resource_size:
-                    raise ValueError('invalid manifest data entry')
-                rva, size = u32(root+leaf), u32(root+leaf+4)
-                if not 0 < size <= 1024*1024: raise ValueError('invalid manifest size')
-                offset = file_offset(rva, size)
-                manifests.append(data[offset:offset+size].rstrip(b'\0'))
-    if not manifests: raise ValueError('missing application manifest')
-    return manifests
-
-
-def check_windows_manifest(name, data, problems):
-    try:
-        for manifest in windows_manifests(data):
-            if b'<!DOCTYPE' in manifest.upper(): raise ValueError('manifest DTD unsupported')
-            document = ET.fromstring(manifest)
-            if document.tag != '{urn:schemas-microsoft-com:asm.v1}assembly':
-                raise ValueError('invalid application manifest root')
-            nodes = document.findall('./{urn:schemas-microsoft-com:asm.v3}application/'
-                '{urn:schemas-microsoft-com:asm.v3}windowsSettings/'
-                '{http://schemas.microsoft.com/SMI/2019/WindowsSettings}activeCodePage')
-            active = [node.text.strip() if node.text else '' for node in nodes]
-            if active != ['UTF-8']: raise ValueError('application manifest must select activeCodePage UTF-8')
-            long_paths = document.findall('./{urn:schemas-microsoft-com:asm.v3}application/'
-                '{urn:schemas-microsoft-com:asm.v3}windowsSettings/'
-                '{http://schemas.microsoft.com/SMI/2016/WindowsSettings}longPathAware')
-            if [node.text.strip() if node.text else '' for node in long_paths] != ['true']:
-                raise ValueError('application manifest must declare longPathAware true (issue #144)')
-            if not any(node.tag.endswith('}requestedExecutionLevel') for node in document.iter()):
-                raise ValueError('application manifest lacks requestedExecutionLevel')
-    except (ValueError, struct.error, ET.ParseError) as error:
-        problems.append('%s: invalid Windows application manifest: %s' % (name, error))
-
-
 SEALED_TEMPLATE_MAGIC = b"WWHS0001"
 
 
@@ -326,8 +215,6 @@ def open_sealed_template(data, key):
 
 def check_entry(name, data, problems):
     n = name.replace("\\", "/")
-    if n.rsplit("/", 1)[-1].lower() in ("wwhd.exe", "wind waker hd.exe"):
-        check_windows_manifest(name, data, problems)
     safe_template = False
     if data.startswith(SEALED_TEMPLATE_MAGIC):
         # sealed (a key from the player's game files): checked as the code-free template it holds, or rejected
@@ -397,11 +284,9 @@ def check_appimage_licenses(path, problems):
 
 
 def scan(path, allow_android_test_fixtures=False):
-    problems, count, python = [], 0, set()
-    files = python_files(path)
+    problems, count = [], 0
 
     def entry(name, data):
-        check_python(name, data, python, problems, files)
         check_entry(name, data, problems)
         if name.replace("\\", "/").endswith("python-source.zip"):
             try:
@@ -428,11 +313,6 @@ def scan(path, allow_android_test_fixtures=False):
                     continue
                 entry(info.filename, z.read(info))
                 count += 1
-    if python:
-        with open(files) as f:
-            missing = sorted(set(json.load(f)["files"]) - python)
-        if missing:
-            problems.append("tools/python/ lacks files of the pinned embeddable Python: " + ", ".join(missing))
     return problems, count
 
 

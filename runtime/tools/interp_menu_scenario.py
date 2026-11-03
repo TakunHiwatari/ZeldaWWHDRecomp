@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Real-game pause-menu / screenshot regression at 120 and 240 interpolation passes.
 
-usage: interp_menu_scenario.py BINARY GAME SAVE WORK [--renderer metal|vulkan|both]
+usage: interp_menu_scenario.py BINARY GAME SAVE WORK [--renderer vulkan]
 
 Uses copies of SAVE, private state/cache/screenshot paths and posted F10 events
 through the normal input handler. Portable save refusal while paused, followed by
@@ -62,10 +62,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("binary", "game", "save", "work"):
         parser.add_argument(name, type=lambda p: str(Path(p).resolve()))
-    parser.add_argument("--renderer", choices=("metal", "vulkan", "both"), default="both")
+    parser.add_argument("--renderer", choices=("vulkan",), default="vulkan")
     args = parser.parse_args()
     Path(args.work).mkdir(parents=True, exist_ok=True)
-    renderers = ("metal", "vulkan") if args.renderer == "both" else (args.renderer,)
+    renderers = (args.renderer,)
     results = [run_case(args, renderer, fps) for renderer in renderers for fps in (120, 240)]
     print("RESULT: " + ("PASS" if all(results) else "FAIL"), flush=True)
     return 0 if all(results) else 1

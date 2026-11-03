@@ -4,7 +4,7 @@
 BINARY GAME SAVE WORK --case on|off|confirm|quit|mouse|cancel|copy|erase
 SAVE is an existing save directory; only cking.sav is copied. Captures are
 composed presents (including the host UI), rather than player screenshots.
-Uses the macOS hidden presentation path (Metal or Vulkan). Other aspect ratios exercise
+Uses the hidden presentation path. Other aspect ratios exercise
 letterboxing; mouse input clicks near the visible button edges.
 """
 import argparse
@@ -21,7 +21,7 @@ def main():
     for name in ("binary", "game", "save", "work"):
         parser.add_argument(name, type=lambda p: Path(p).resolve())
     parser.add_argument("--case", choices=("on", "off", "confirm", "quit", "mouse", "cancel", "copy", "erase"), default="on")
-    parser.add_argument("--renderer", choices=("metal", "vulkan"), default="metal")
+    parser.add_argument("--renderer", choices=("vulkan",), default="vulkan")
     parser.add_argument("--size", choices=("1920x1080", "1280x720", "1280x960", "2560x1080", "1080x1920"), default="1920x1080")
     parser.add_argument("--prompts", choices=("original", "xbox", "playstation"), default="original")
     parser.add_argument("--layout", choices=("position", "labels"), default="position")
@@ -42,8 +42,6 @@ def main():
             raise RuntimeError("Two other game sessions are still running")
         time.sleep(.1)
     tag = args.case + "-" + args.size
-    if args.renderer != "metal":
-        tag += "-" + args.renderer
     if args.prompts != "original":
         tag += "-" + args.prompts
     if args.layout != "position":

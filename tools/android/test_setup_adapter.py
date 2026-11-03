@@ -446,9 +446,7 @@ class LinkTests(unittest.TestCase):
         toolchain.ar = [shutil.which("ar")]
         toolchain.rsp = False
         manifest["gamecode_cflags"].append("-fPIC")
-        manifest["link"] = (["-shared", "-Wl,-all_load", "{gamecode}", "-o", "{out}"]
-                            if sys.platform == "darwin" else
-                            ["-shared", "-Wl,--whole-archive", "{gamecode}", "-Wl,--no-whole-archive", "-o", "{out}"])
+        manifest["link"] = ["-shared", "-Wl,--whole-archive", "{gamecode}", "-Wl,--no-whole-archive", "-o", "{out}"]
         adapter = self.adapter()
         objects = adapter.compile(toolchain, manifest, generated, "test-toolchain", native,
                                   header_roots=[PACKAGE / "runtime/include"])

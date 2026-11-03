@@ -113,7 +113,6 @@ class ShaderPrebuildTests(unittest.TestCase):
         self.assertEqual(prepare()['status'], 'failed')
         self.assertEqual(len(calls), 2)
 
-    @unittest.skipIf(sys.platform == 'win32', 'POSIX flock reader lease; Windows native lease checked by crossbuild')
     def test_cleanup_preserves_generation_with_active_reader(self):
         import fcntl
         first = self.prepare()
@@ -422,7 +421,7 @@ class ShaderPrebuildProgressTests(unittest.TestCase):
 
 
 class TwoRendererTests(unittest.TestCase):
-    """macOS: one head start, warmed for Metal and for Vulkan (MoltenVK)."""
+    """prepare(renderers=[...]): one head start, warmed for each renderer in turn."""
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -471,9 +470,7 @@ class TwoRendererTests(unittest.TestCase):
         return json.loads((self.cache / 'active.json').read_text())
 
     def test_default_renderers(self):
-        self.assertEqual(prebuild.default_renderers('darwin'), ['metal', 'vulkan'])
-        self.assertEqual(prebuild.default_renderers('win32'), ['vulkan'])
-        self.assertEqual(prebuild.default_renderers('linux'), ['vulkan'])
+        self.assertEqual(prebuild.default_renderers(), ['vulkan'])
 
     def test_both_renderers_warm_one_head_start_on_one_bar(self):
         events = []

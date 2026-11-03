@@ -74,9 +74,6 @@ def run(root, ident, mode):
     executable = cache / 'bin' / binary.name
     if mode in ('restart', 'cancel-rebuild'):
         shutil.copy2(binary, executable)
-        if os.name == 'nt':
-            for library in binary.parent.glob('*.dll'):
-                shutil.copy2(library, cache / 'bin' / library.name)
     (cache / 'ready.json').write_text(json.dumps(dict(fingerprint='synthetic', hooks=True)))
     setup = root / 'rebuild.py'
     setup.write_text("""import argparse,json,pathlib,os,time

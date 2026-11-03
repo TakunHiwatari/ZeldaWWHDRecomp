@@ -248,7 +248,7 @@ def _attempts(executable, game, state, renderer, cache_env, archives, stages, vi
         if cancel():
             raise InterruptedError('Model preparation paused')
         with ExitStack() as stack:
-            try:  # Windows: a terminated game may briefly keep its output open
+            try:
                 folder = tempfile.TemporaryDirectory(prefix='wwhd-model-sweep-', ignore_cleanup_errors=True)
             except TypeError:  # Python < 3.10
                 folder = tempfile.TemporaryDirectory(prefix='wwhd-model-sweep-')
@@ -361,18 +361,12 @@ def processes(renderers=1):
         memory = os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')
     except (AttributeError, ValueError, OSError):
         memory = 0
-    if not memory and sys.platform == 'darwin':
-        try:
-            memory = int(subprocess.run(['sysctl', '-n', 'hw.memsize'], capture_output=True, text=True,
-                                        timeout=5).stdout.strip() or 0)
-        except (OSError, ValueError, subprocess.SubprocessError):
-            memory = 0
     total = max(1, min(MAX_PROCESSES, cores // 4, int(memory // (4 << 30)) if memory else 1))
     return max(1, total // max(1, renderers))
 
 
 # the files of the live caches each renderer's sweep adds to (copied for each process, then merged)
-CACHE_FILES = {'vulkan': ('WWHD_VK_PIPELINE_CACHE_DIR', 'WWHD_VK_SHADER_CACHE'), 'metal': ('WWHD_SHADER_CACHE',)}
+CACHE_FILES = {'vulkan': ('WWHD_VK_PIPELINE_CACHE_DIR', 'WWHD_VK_SHADER_CACHE')}
 
 
 def _part_caches(cache_env, renderer, folder):

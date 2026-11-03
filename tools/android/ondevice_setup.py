@@ -28,11 +28,11 @@ def process_resources():
     """Kernel high-water marks for this worker and its reaped native children.
 
     These are process-lifetime maxima, not a sum or a per-job concurrent peak.
-    Android/Linux report KiB; macOS reports bytes for host verification.
+    Android/Linux report KiB.
     """
     own = resource.getrusage(resource.RUSAGE_SELF)
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
-    scale = 1 if sys.platform == "darwin" else 1024
+    scale = 1024
     return {"scope": "process lifetime; reaped children only; maxima are not additive",
             "worker_peak_rss_bytes": int(own.ru_maxrss * scale),
             "largest_reaped_child_peak_rss_bytes": int(children.ru_maxrss * scale),

@@ -18,7 +18,6 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
-import sys
 import time
 
 
@@ -103,8 +102,7 @@ def main():
         ap.add_argument(arg, type=Path)
     ap.add_argument('--mode', choices=('30', '60', '120', 'true60'), required=True)
     ap.add_argument('--shots', required=True)
-    ap.add_argument('--renderer', choices=('metal', 'vulkan'),
-                    default='metal' if sys.platform == 'darwin' else 'vulkan')
+    ap.add_argument('--renderer', choices=('vulkan',), default='vulkan')
     ap.add_argument('--expect-sharp', action='store_true')
     ap.add_argument('--reward-seconds', type=int, default=40)
     a = ap.parse_args()
@@ -115,10 +113,7 @@ def main():
     (a.out/'states').mkdir()
     shutil.copy2(a.save, a.out/'save/user/cking.sav')
     # A clone/copy here is intentional: the source is never passed to a game writer.
-    if sys.platform == 'darwin':
-        subprocess.run(['cp', '-c', str(a.state), str(a.out/'states/slot3.bin')], check=True)
-    else:
-        shutil.copy2(a.state, a.out/'states/slot3.bin')
+    shutil.copy2(a.state, a.out/'states/slot3.bin')
     shots = [tuple(map(int, s.split(':'))) for s in a.shots.split(',')]
     if not shots or not all(0 <= x < 8 and 0 <= y < 8 for x, y in shots):
         ap.error("shots must contain board coordinates between 0 and 7")

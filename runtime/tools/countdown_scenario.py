@@ -2,7 +2,7 @@
 """Headless shared-countdown regression, using a caller's private local checkpoint.
 
 usage: countdown_scenario.py BINARY GAME SAVE STATE_DIR WORK [--slot 2]
-       [--renderer metal|vulkan|both] [--mode 30|60|120|true60|all]
+       [--renderer vulkan] [--mode 30|60|120|true60|all]
 
 STATE_DIR must contain a full checkpoint in the running letter-sorting game, with
 at least 15 seconds remaining. Create it locally; never commit/share it. SAVE is
@@ -101,12 +101,12 @@ def main():
     for name in ("binary", "game", "save", "state_dir", "work"):
         parser.add_argument(name, type=lambda p: Path(p).resolve())
     parser.add_argument("--slot", type=int, choices=range(1, 6), default=2)
-    parser.add_argument("--renderer", choices=("metal", "vulkan", "both"), default="both")
+    parser.add_argument("--renderer", choices=("vulkan",), default="vulkan")
     parser.add_argument("--mode", choices=("30", "60", "120", "true60", "all"), default="all")
     args = parser.parse_args()
     if args.work.exists(): parser.error("WORK must be a fresh directory")
     args.work.mkdir(parents=True)
-    renderers = ("metal", "vulkan") if args.renderer == "both" else (args.renderer,)
+    renderers = (args.renderer,)
     modes = ("30", "60", "120", "true60") if args.mode == "all" else (args.mode,)
     results = [run_case(args, renderer, mode, paced)
                for renderer in renderers for mode in modes for paced in (0, 1)]

@@ -75,10 +75,10 @@ def source_files(root, test_fixtures=False):
                     root / "tools/android/android_models.py",
                     root / "tools/installer/model_sweep.py", root / "tools/installer/model_sweep_skip.txt",
                     root / "tools/rpx.py"]
-    # Newer desktop installers import these production siblings at start-up (setup.py:
-    # "import code_mods", "import decomp_setup"). Older branches do not have them; support
-    # both without changing installer behavior.
-    for sibling in ("code_mods.py", "decomp_setup.py"):
+    # Newer desktop installers import this production sibling at start-up (setup.py:
+    # "import code_mods"). Older branches do not have it; support both without changing
+    # installer behavior.
+    for sibling in ("code_mods.py",):
         path = root / "tools/installer" / sibling
         if path.is_file():
             source_paths.append(path)

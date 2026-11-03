@@ -1,4 +1,4 @@
-"""C++/Python JSON agreement, including Windows paths, on every host."""
+"""C++/Python JSON agreement, including backslashes and non-ASCII paths."""
 import json
 import subprocess
 import sys

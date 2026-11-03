@@ -54,7 +54,7 @@ def main():
     env = {k: v for k, v in os.environ.items() if not k.startswith("WWHD_")}
     env.update({"WWHD_CODE_MODS": "1", "WWHD_NO_AUDIO": "1", "WWHD_NO_GAMEPAD": "1",
         "WWHD_NO_HOST_INPUT": "1", "WWHD_HIDDEN_WINDOWS": "1", "WWHD_UNCAPPED": "1",
-        "WWHD_RENDERER_RUNTIME": "metal", "WWHD_MOD_MANAGER_DIR": str(manager),
+        "WWHD_RENDERER_RUNTIME": "vulkan", "WWHD_MOD_MANAGER_DIR": str(manager),
         "WWHD_TEST_TRUST_NATIVE_MODS": "heart-ticker", "WWHD_GUEST_BUILD_CONFIG": str(config),
         "WWHD_SHADER_CACHE": str(out / "shaders.bin"), "WWHD_SETTINGS": str(out / "settings.ini"),
         "WWHD_DISPLAY_SETTINGS": str(out / "display.plist"), "XDG_CONFIG_HOME": str(out / "config"),

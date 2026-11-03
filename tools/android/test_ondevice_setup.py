@@ -32,11 +32,10 @@ class SetupJobTests(unittest.TestCase):
             destination = "sdk/include" if name == "runtime/include" else name
             shutil.copytree(ROOT / name, self.package / destination)
         (self.package / "tools/installer").mkdir()
-        for sibling in ("setup.py", "code_mods.py", "decomp_setup.py", "shader_prebuild.py"):
+        for sibling in ("setup.py", "code_mods.py", "shader_prebuild.py"):
             shutil.copyfile(ROOT / "tools/installer" / sibling, self.package / "tools/installer" / sibling)
         shutil.copyfile(ROOT / "tools/rpx.py", self.package / "tools/rpx.py")
-        link = (["-shared", "-Wl,-all_load", "{gamecode}", "-o", "{out}"] if sys.platform == "darwin" else
-                ["-shared", "-Wl,--whole-archive", "{gamecode}", "-Wl,--no-whole-archive", "-o", "{out}"])
+        link = ["-shared", "-Wl,--whole-archive", "{gamecode}", "-Wl,--no-whole-archive", "-o", "{out}"]
         manifest = {"gamecode_cflags": ["-std=c11", "-fPIC", "-I{gen}", "-I{sdk}/include"], "link": link}
         (self.package / "sdk/manifest.json").write_text(json.dumps(manifest))
         self.job = self.root / "job"
@@ -330,7 +329,7 @@ class ResourceMetricsTests(unittest.TestCase):
         from unittest.mock import patch
         own = SimpleNamespace(ru_maxrss=123, ru_utime=2., ru_stime=3.)
         child = SimpleNamespace(ru_maxrss=456, ru_utime=7., ru_stime=11.)
-        for platform, scale in (("linux", 1024), ("android", 1024), ("darwin", 1)):
+        for platform, scale in (("linux", 1024), ("android", 1024)):
             with self.subTest(platform=platform), patch("ondevice_setup.sys.platform", platform), \
                     patch("ondevice_setup.resource.getrusage", side_effect=[own, child]):
                 measured = process_resources()

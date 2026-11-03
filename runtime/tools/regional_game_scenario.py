@@ -17,7 +17,7 @@ def main():
     for name in ("binary", "game", "save", "work"):
         parser.add_argument(name, type=lambda p: str(Path(p).resolve()))
     parser.add_argument("--language", type=int, choices=(1, 3, 4), required=True)
-    parser.add_argument("--renderer", choices=("metal", "vulkan"), default="metal")
+    parser.add_argument("--renderer", choices=("vulkan",), default="vulkan")
     args = parser.parse_args()
     build = builds.identify(str(Path(args.game, "code/cking.rpx")))
     if build is None:

@@ -79,7 +79,7 @@ class BenchmarkTests(unittest.TestCase):
         (root / 'new').touch()
         args = types.SimpleNamespace(binary=str(root / 'base'), variant_binaries={'new': str(root / 'new')},
             save=str(root / 'source'), game='/unused/game', state_dir='/unused/states', scene='still', slot=1,
-            load_frame=450, origin=650, cache_dir=None, press_from=120, press_every=30, renderer='metal',
+            load_frame=450, origin=650, cache_dir=None, press_from=120, press_every=30, renderer='vulkan',
             fps='30', visible=False, display_hz=0, uncapped=False, gate=None, wait_for_others=True,
             watch_others=True, max_load=12, seconds=60, timeout=100, skip_windows=0,
             quiet_load_max=None, exclusive_bench=False, exclusive_work=False, min_free_gb=0,
@@ -136,7 +136,6 @@ import unittest
 import contextlib
 import io
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -206,7 +205,6 @@ class BenchmarkStatistics(unittest.TestCase):
         with mock.patch('run_bench.load1', return_value=11.99), mock.patch('run_bench.shutil.disk_usage', return_value=SimpleNamespace(free=16e9)):
             self.assertEqual(quiet_reasons(args), [])
 
-    @unittest.skipIf(os.name == 'nt', 'fixture executables use POSIX shebangs')
     def test_cli_runs_distinct_binaries_and_records_logic_cpu(self):
         repo = Path(__file__).resolve().parents[2]
         (repo / 'build').mkdir(exist_ok=True)
@@ -223,7 +221,7 @@ class BenchmarkStatistics(unittest.TestCase):
                 log += (f'[interp] main thread CPU per pass: logic {cpu}.00 ms\n' * 3)
                 executable.write_text('#!' + sys.executable + '\nimport os\n'
                                       'assert os.environ["WWHD_UNCAPPED"] == "1"\n'
-                                      'assert os.environ["WWHD_RENDERER_RUNTIME"] == "metal"\n'
+                                      'assert os.environ["WWHD_RENDERER_RUNTIME"] == "vulkan"\n'
                                       'open("test_done", "w").close()\n'
                                       'print(' + repr(log) + ')\n')
                 executable.chmod(0o755)
@@ -233,7 +231,7 @@ class BenchmarkStatistics(unittest.TestCase):
                        '--variant-binary', 'b=' + str(executables[1]),
                        '--save', str(root / 'save'), '--state-dir', str(root / 'states'),
                        '--game', str(root / 'game'), '--scene', 'still', '--runs', '1',
-                       '--renderer', 'metal', '--uncapped',
+                       '--renderer', 'vulkan', '--uncapped',
                        '--out', str(root / 'out'), '--skip-windows', '0', '--no-wait', '--no-watch']
             result = subprocess.run(command, capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stderr)

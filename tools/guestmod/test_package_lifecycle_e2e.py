@@ -114,7 +114,7 @@ def main():
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--data-dir', type=Path)
     parser.add_argument('--guest-build-config', type=Path)
-    parser.add_argument('--renderer', choices=('metal', 'vulkan'), required=True)
+    parser.add_argument('--renderer', choices=('vulkan',), required=True)
     parser.add_argument('--region', choices=('USA', 'EU'), required=True)
     parser.add_argument('--mode', choices=('30', 'interp60', 'true60'), default='30')
     parser.add_argument('--max-game-sessions', type=int, choices=range(1, 5), default=4)
@@ -283,7 +283,7 @@ def main():
             assert all((manager / 'Data' / ident / name).is_file() for name in step['outputs'])
     active = run('active-after-restart', 1, overlay=False)
     assert phases['active-after-restart']['guest_loaded']
-    assert ident + '.dylib' in active or ident + '.so' in active or ident + '.dll' in active
+    assert ident + '.so' in active
     run('disable-until-restart', 1, {'WWHD_TEST_MOD_DISABLE': ident})
     assert not profile()['enabled'][ident]
     assert phases['disable-until-restart']['guest_loaded']

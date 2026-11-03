@@ -251,11 +251,7 @@ WWHD_HOOK(0x02000000, clipping, (void)) { wwhd_hud_clip(0,0); }
 #include "wwhd_guest_abi.h"
 #include <assert.h>
 #include <string.h>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <dlfcn.h>
-#endif
 static int supported;
 static void clip(Cpu* cpu) { (void)cpu; }
 static PpcFunc service(const char* name) {
@@ -263,22 +259,13 @@ static PpcFunc service(const char* name) {
 }
 int main(int argc,char** argv) {
     assert(argc==2);
-#ifdef _WIN32
-    HMODULE library=LoadLibraryA(argv[1]);assert(library);
-    WWHDGuestInitV1 init=(WWHDGuestInitV1)GetProcAddress(library,WWHD_GUEST_INIT_SYMBOL);
-#else
     void* library=dlopen(argv[1],RTLD_NOW);assert(library);
     WWHDGuestInitV1 init=(WWHDGuestInitV1)dlsym(library,WWHD_GUEST_INIT_SYMBOL);
-#endif
     assert(init);
     WWHDGuestHostV1 host={0};host.size=sizeof(host);host.abi_version=WWHD_GUEST_ABI_VERSION;host.service=service;
     assert(!init(&host)); // v1 host without clipping cannot load this module
     supported=1;assert(init(&host));
-#ifdef _WIN32
-    FreeLibrary(library);
-#else
     dlclose(library);
-#endif
     return 0;
 }
 '''
@@ -287,10 +274,8 @@ int main(int argc,char** argv) {
             Path(d,'manifest.json').write_text(json.dumps({'kind':'guest','id':'clip-capability','guest':{'api_version':1}}))
             result=builder.build(d,str(Path(d,'cache')),0x7F000000,builder.default_cc(),str(Path(REPO,'runtime/include')))
             source=Path(d,'driver.c');source.write_text(driver)
-            executable=Path(d,'driver.exe' if os.name=='nt' else 'driver')
-            command=builder.default_cc()+['-O2','-I',str(Path(REPO,'runtime/include')),str(source),'-o',str(executable)]
-            if sys.platform.startswith('linux'):
-                command.append('-ldl')
+            executable=Path(d,'driver')
+            command=builder.default_cc()+['-O2','-I',str(Path(REPO,'runtime/include')),str(source),'-o',str(executable),'-ldl']
             subprocess.run(command,check=True)
             subprocess.run([str(executable),result['module']],check=True)
 
@@ -308,20 +293,11 @@ WWHD_REPLACE(0x02000004, u32, pair_low, (wwhd_gpr_pair value)) {
         driver = r'''
 #include "wwhd_guest_abi.h"
 #include <assert.h>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <dlfcn.h>
-#endif
 int main(int argc, char** argv) {
     assert(argc == 2);
-#ifdef _WIN32
-    HMODULE library = LoadLibraryA(argv[1]); assert(library);
-    WWHDGuestInitV1 init = (WWHDGuestInitV1)GetProcAddress(library, WWHD_GUEST_INIT_SYMBOL);
-#else
     void* library = dlopen(argv[1], RTLD_NOW); assert(library);
     WWHDGuestInitV1 init = (WWHDGuestInitV1)dlsym(library, WWHD_GUEST_INIT_SYMBOL);
-#endif
     assert(init);
     volatile int preempt[3] = {0};
     WWHDGuestHostV1 host = {0}; host.size = sizeof(host);
@@ -337,11 +313,7 @@ int main(int argc, char** argv) {
         ++lows; module->hooks[i].fn(&cpu); assert(cpu.r[3] == 0x12345678);
     }
     assert(pairs == 1 && lows == 1);
-#ifdef _WIN32
-    FreeLibrary(library);
-#else
     dlclose(library);
-#endif
     return 0;
 }
 '''
@@ -350,10 +322,8 @@ int main(int argc, char** argv) {
             Path(d, 'manifest.json').write_text(json.dumps({'kind': 'guest', 'id': 'register-pair', 'guest': {'api_version': 1}}))
             result = builder.build(d, str(Path(d, 'cache')), 0x7F000000, builder.default_cc(), str(Path(REPO, 'runtime/include')))
             source = Path(d, 'driver.c'); source.write_text(driver)
-            executable = Path(d, 'driver.exe' if os.name == 'nt' else 'driver')
-            command = builder.default_cc() + ['-O2', '-I', str(Path(REPO, 'runtime/include')), str(source), '-o', str(executable)]
-            if sys.platform.startswith('linux'):
-                command.append('-ldl')
+            executable = Path(d, 'driver')
+            command = builder.default_cc() + ['-O2', '-I', str(Path(REPO, 'runtime/include')), str(source), '-o', str(executable), '-ldl']
             subprocess.run(command, check=True)
             subprocess.run([str(executable), result['module']], check=True)
 
@@ -423,10 +393,7 @@ class BuildInterfaceTest(unittest.TestCase):
             man["id"] = "valid-id"; write()
             (pkg / "mod.elf").unlink()
             Path(d, "outside.elf").write_bytes(b"outside")
-            try:
-                (pkg / "mod.elf").symlink_to(Path(d, "outside.elf"))
-            except OSError:
-                return # Windows runners without symlink privileges still exercise path validation.
+            (pkg / "mod.elf").symlink_to(Path(d, "outside.elf"))
             with self.assertRaises(guestmod.ModError):
                 builder.package_elf(pkg)
 

@@ -6,8 +6,8 @@
 # (game time) later. Traces go to OUT: Link (trace.txt), camera (cam.txt), random numbers (rng.txt), sound
 # starts (se.txt), a hash of every process after each execute (digest.txt), the save-info block at the end
 # (si.bin), the log (log), and perf.txt (process CPU time, wall time, frames).
-# Extra VAR=value arguments go to the game's environment (e.g. WWHD_TEST_STICK=1-4:0:1 to walk, or the
-# decomp build's WWHD_DECOMP=none). Muted, hidden windows, no host input, own shader cache in OUT/..; the
+# Extra VAR=value arguments go to the game's environment (e.g. WWHD_TEST_STICK=1-4:0:1 to walk). Muted,
+# hidden windows, no host input, own shader cache in OUT/..; the
 # game is always stopped when this script ends.
 set -u
 zmodload zsh/datetime
@@ -20,8 +20,8 @@ for attempt in $(seq 1 ${BOOT_TRIES:-3}); do
   cd $out
   # bytes the game never initialises (they differ from run to run): Link, camera, warp actor
   skip=A8:64F0:98,6B:3D0:30,A8:6D9C:6,A8:713C:6,A8:71DC:6,1DC:508:8,A8:48C:168
-  # the player's live shader caches stay untouched: every cache (Metal and Vulkan) points next to the run
-  env WWHD_HIDDEN_WINDOWS=1 WWHD_RENDERER_RUNTIME=metal WWHD_NO_HOST_INPUT=1 WWHD_NO_AUDIO=1 WWHD_NO_GAMEPAD=1 \
+  # the player's live shader caches stay untouched: every cache points next to the run
+  env WWHD_HIDDEN_WINDOWS=1 WWHD_RENDERER_RUNTIME=vulkan WWHD_NO_HOST_INPUT=1 WWHD_NO_AUDIO=1 WWHD_NO_GAMEPAD=1 \
     WWHD_SHADER_CACHE=${SHADER_CACHE:-$out/../shadercache.bin} WWHD_STATE_DIR=$out/states \
     WWHD_VK_SHADER_CACHE=${VK_SHADER_CACHE:-$out/../vkshaders.bin} WWHD_VK_PIPELINE_CACHE_DIR=${VK_PIPELINE_CACHE_DIR:-$out/../vkpipelines} \
     WWHD_PRESS=${PRESS:-$press} WWHD_TEST_ORIGIN=$origin WWHD_TEST_END=$end \
@@ -51,5 +51,5 @@ for attempt in $(seq 1 ${BOOT_TRIES:-3}); do
   cp $out/log $out/../$(basename $out).bootfail$attempt.log
 done
 rm -rf save states
-echo "$(basename $out): done=$([ -f test_done ] && echo y || echo n) $(grep -m1 '\[decomp\] decomp build' log)"
+echo "$(basename $out): done=$([ -f test_done ] && echo y || echo n)"
 grep -iE "halt|crash|assert|fatal" log | head -3

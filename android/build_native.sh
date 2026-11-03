@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Builds the native libraries of the Android app (arm64-v8a) with the NDK: the game as libmain.so,
 # with SDL3, glslang, zlib and LZ4 built in the same CMake run from the pinned sources (URL + SHA-256)
-# of cmake/WindowsDependencies.cmake (WWHD_BUNDLED_DEPS; SDL 3.4.18, the version of the app's SDL
+# of cmake/BundledDependencies.cmake (WWHD_BUNDLED_DEPS; SDL 3.4.18, the version of the app's SDL
 # Java files), and copies libmain.so, libSDL3.so, libc++_shared.so and libyaz0.so (shader preparation's
 # decoder) to android/app/libs/arm64-v8a
 # for Gradle (cd android && ./gradlew assembleRelease).
 #
 # usage: android/build_native.sh
 # env:   ANDROID_SDK (default $ANDROID_HOME or $ANDROID_SDK_ROOT, else the SDK's usual place:
-#        ~/Library/Android/sdk, ~/Android/Sdk, C:/Android/Sdk), NDK_VERSION (default 30.0.16248370),
+#        ~/Android/Sdk), NDK_VERSION (default 30.0.16248370),
 #        JOBS (default 8), GEN_DIR (default build/gen), OUT (default android/build),
 #        ABI (default arm64-v8a; x86_64 for emulator CI),
 #        QUEST_THEATER (default ON; OFF also needs Gradle -PwwhdQuestTheater=false),
@@ -21,9 +21,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 case "$(uname -s)" in
-Darwin) host=darwin-x86_64; exe=; default_sdk="$HOME/Library/Android/sdk" ;;
-Linux) host=linux-x86_64; exe=; default_sdk="$HOME/Android/Sdk" ;;
-MINGW* | MSYS* | CYGWIN*) host=windows-x86_64; exe=.exe; default_sdk="C:/Android/Sdk" ;;
+Linux) host=linux-x86_64; default_sdk="$HOME/Android/Sdk" ;;
 *) echo "unsupported host $(uname -s)"; exit 2 ;;
 esac
 sdk="${ANDROID_SDK:-${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$default_sdk}}}"
@@ -39,9 +37,9 @@ esac
 api=33  # Android 13: bionic backtrace() (crash logs); Vulkan 1.3 phones ship 13 or newer
 # CMake and Ninja: from PATH, else the SDK's newest
 cmake="$(command -v cmake || true)"
-[ -n "$cmake" ] || cmake="$(ls -d "$sdk"/cmake/*/bin 2>/dev/null | tail -1)/cmake$exe"
+[ -n "$cmake" ] || cmake="$(ls -d "$sdk"/cmake/*/bin 2>/dev/null | tail -1)/cmake"
 ninja="$(command -v ninja || true)"
-[ -n "$ninja" ] || ninja="$(dirname "$cmake")/ninja$exe"
+[ -n "$ninja" ] || ninja="$(dirname "$cmake")/ninja"
 out="${OUT:-$here/build}/game"
 cpu="${CPU:-generic}"
 flags=()
@@ -58,10 +56,10 @@ mkdir -p "$out"
 libs="$here/app/libs/$abi"
 mkdir -p "$libs"
 bin="$ndk/toolchains/llvm/prebuilt/$host"
-"$bin/bin/llvm-strip$exe" --strip-unneeded "$out/libmain.so" -o "$libs/libmain.so"  # 400 MB -> 52 MB
+"$bin/bin/llvm-strip" --strip-unneeded "$out/libmain.so" -o "$libs/libmain.so"  # 400 MB -> 52 MB
 cp "$(find "$out/_deps" -name libSDL3.so -print -quit)" "$libs/"
 # the Yaz0 decoder shaderprep.py loads (ctypes) to prepare shaders on the phone
-"$bin/bin/llvm-strip$exe" --strip-unneeded "$out/libyaz0.so" -o "$libs/libyaz0.so"
+"$bin/bin/llvm-strip" --strip-unneeded "$out/libyaz0.so" -o "$libs/libyaz0.so"
 cp "$bin/sysroot/usr/lib/$target_triple/libc++_shared.so" "$libs/"
 # libadrenotools loads these hooks by soname from ApplicationInfo.nativeLibraryDir.
 if [ "$abi" = arm64-v8a ]; then  # libadrenotools is arm64-only

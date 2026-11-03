@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """compare.py RUN_A RUN_B [END]: the game state of two scripted runs (run_scenario.sh output folders),
-aligned at the scenario origin. Used to compare the decomp build with the normal build
-(docs/decomp-build.md); any two builds or settings can be compared the same way.
+aligned at the scenario origin. Any two builds or settings can be compared this way.
 
 Compared per logic step (relative to the origin, 0 .. end*30):
   link    Link trace lines (procedure, position, speeds, angles, animation frame ...), real-time column dropped

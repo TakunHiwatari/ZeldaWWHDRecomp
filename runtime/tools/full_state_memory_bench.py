@@ -17,11 +17,11 @@ import tempfile
 import time
 
 
-GAME_NAMES = ("wwhd", "wwhd-vulkan", "wwhd-metal", "ZeldaWWHD", "full_state_memory_bench")
+GAME_NAMES = ("wwhd", "wwhd-vulkan", "ZeldaWWHD", "full_state_memory_bench")
 
 
 def benchmark_processes(processes, own_pid):
-    """Recognize benchmark drivers from ps output, including macOS Python."""
+    """Recognize benchmark drivers from ps output."""
     benchmarks = []
     for line in processes.splitlines():
         fields = line.strip().split(None, 1)

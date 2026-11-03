@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Boot/input smoke for optional lock-on assistance, using private copies of a local save.
 
-Usage: lock_on_smoke.py BINARY GAME SAVE WORK [--renderer vulkan|metal]
+Usage: lock_on_smoke.py BINARY GAME SAVE WORK [--renderer vulkan]
 
 Runs assistance off/on in native 30, interpolated 60 and true60 modes. WORK must
 not exist. Saves, settings, caches and logs stay in WORK; nothing is written to
@@ -52,7 +52,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ("binary", "game", "save", "work"):
         parser.add_argument(name, type=lambda value: Path(value).resolve())
-    parser.add_argument("--renderer", choices=("vulkan", "metal"), default="vulkan")
+    parser.add_argument("--renderer", choices=("vulkan",), default="vulkan")
     args = parser.parse_args()
     if args.work.exists():
         parser.error("WORK must be a fresh directory")

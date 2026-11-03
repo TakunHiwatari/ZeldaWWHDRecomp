@@ -16,36 +16,20 @@ import sys
 import tempfile
 import time
 
-# The game starts this helper as a script with the Windows release's embeddable Python, which is isolated: the
-# script's folder is not on sys.path, so its sibling model_sweep.py is found through this (issue #280).
+# The script's folder may not be on sys.path (python -I): its sibling modules are found through this (issue #280).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from code_mods import atomic_replace  # noqa: E402
 
 SCHEMA = 1
 
 
-def longpath(path):
-    """setup.longpath (issue #144): an extended-length \\\\?\\ path with backslashes, so a cache folder is
-    deleted on Windows whatever its depth; unchanged elsewhere and with a Python that joins paths with "/"
-    (MSYS2's). This module also runs on its own (no setup import)."""
-    if os.name != 'nt' or os.path.join('a', 'b') != 'a\\b':
-        return path
-    path = os.fspath(path)
-    if path.startswith('\\\\?\\') or path.startswith('\\\\.\\'):
-        return path
-    path = os.path.abspath(path).replace('/', '\\')
-    return '\\\\?\\UNC\\' + path[2:] if path.startswith('\\\\') else '\\\\?\\' + path
-
-
 def create_generation(root):
-    """Inherit the cache folder's ACL, including on SMB (Python 3.13+ on Windows)."""
+    """A new generation folder with the cache folder's permissions."""
     for _ in range(100):
         path = Path(root) / ('generation-' + secrets.token_hex(4))
         try:
-            # mkdtemp uses mode 0o700: Windows installs a private ACL which some
-            # NAS servers cannot map back to the creating user. Plain mkdir
-            # inherits permissions just like the other persistent cache folders.
-            os.mkdir(longpath(path))
+            # plain mkdir (not mkdtemp's 0o700): permissions like the other persistent cache folders
+            os.mkdir(path)
         except FileExistsError:
             continue
         return path
@@ -104,7 +88,7 @@ def opted_out(marker, wanted):
 def atomic_json(path, value):
     path = Path(path)
     # Different setup/startup processes must never share a temporary filename.
-    # short (issue #144: cache paths stay far below Windows' MAX_PATH): manifest.json.t<8 random>
+    # short (issue #144): manifest.json.t<8 random>
     descriptor, name = tempfile.mkstemp(prefix=path.name + '.t', dir=path.parent)
     temporary = Path(name)
     try:
@@ -130,20 +114,11 @@ def activation_lock(root, timeout=5.0):
         if os.fstat(stream.fileno()).st_size == 0:
             stream.write(b'\0')
             stream.flush()
-        if os.name == 'nt':
-            import msvcrt
-            def acquire():
-                stream.seek(0)
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-            def release():
-                stream.seek(0)
-                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-            def acquire():
-                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            def release():
-                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+        import fcntl
+        def acquire():
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        def release():
+            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
         deadline = time.monotonic() + timeout
         while True:
             try:
@@ -200,17 +175,10 @@ def cleanup_generations(root, selected):
             with (directory / 'in-use.lock').open('a+b') as stream:
                 if os.fstat(stream.fileno()).st_size == 0:
                     stream.write(b'\0'); stream.flush()
-                if os.name == 'nt':
-                    import msvcrt
-                    stream.seek(0); msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                # Windows cannot unlink an open lock; close only after exclusive
-                # ownership is established. Publication lock excludes new selection.
-                if os.name == 'nt':
-                    stream.close()
-                shutil.rmtree(longpath(directory))
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                # Publication lock excludes new selection.
+                shutil.rmtree(directory)
         except OSError:
             pass
 
@@ -262,10 +230,9 @@ class CommandFailed(RuntimeError):
         self.returncode = returncode
 
 
-def default_renderers(platform=None):
-    """Renderers setup prepares: macOS lets the player choose Metal or Vulkan (MoltenVK), so both;
-    elsewhere Vulkan only."""
-    return ['metal', 'vulkan'] if (platform or os.sys.platform) == 'darwin' else ['vulkan']
+def default_renderers():
+    """Renderers setup prepares: Vulkan."""
+    return ['vulkan']
 
 
 def renderer_states(manifest):
@@ -283,7 +250,7 @@ def run_process(command, env, cancel, progress):
     """Runs command; each output line reaches progress(line) while it runs."""
     # Pipe-free log prevents a blocked child when verbose compilers fill stdout. The child
     # writes through its own handle; a separate reader never moves the child's file offset.
-    try:  # Windows: a terminated helper's workers may briefly keep the output open
+    try:
         scratch = tempfile.TemporaryDirectory(prefix='wwhd-shader-output-', ignore_cleanup_errors=True)
     except TypeError:  # Python < 3.10
         scratch = tempfile.TemporaryDirectory(prefix='wwhd-shader-output-')
@@ -448,7 +415,7 @@ def prepare(game, template, executable, cache_root, package, renderer='vulkan',
     """Return a nonfatal status. executable=None assembles Android's pending warm.
 
     renderers: the renderers the native warm runs for, one after the other, on one shared head
-    start (default [renderer]; macOS setup passes ['metal', 'vulkan']). The manifest records each
+    start (default [renderer]). The manifest records each
     result in "renderers"; the game uses the generation only for a renderer that is "ready". With
     several renderers, one that cannot start (RENDERER_UNAVAILABLE) or fails is recorded and the
     others go on; only when none succeeds is the preparation a failure. renderer stays the
@@ -680,7 +647,7 @@ def prepare(game, template, executable, cache_root, package, renderer='vulkan',
         return done
     except Exception as error:
         if staging:
-            shutil.rmtree(longpath(staging), ignore_errors=True)
+            shutil.rmtree(staging, ignore_errors=True)
         if isinstance(error, InterruptedError) and wanted is not None:
             try:
                 with activation_lock(root):
@@ -703,10 +670,6 @@ def default_cache_root(data_dir=None, portable=False):
         base = Path(os.environ['WWHD_USER_DIR'])
     elif portable:
         base = Path(data_dir) / 'user'
-    elif os.sys.platform == 'darwin':
-        base = Path.home() / 'Library/Application Support/WWHD'
-    elif os.sys.platform.startswith('win'):
-        base = Path(os.environ.get('APPDATA', '.')) / 'WWHD'
     else:
         base = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config'))) / 'wwhd'
     return base / 'shader-prebuild'

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Headless Game Over -> Save -> Continue diagnostic (no game data included).
 
-Usage: gameover_scenario.py BINARY GAME SAVE WORK [--renderer metal|vulkan]
+Usage: gameover_scenario.py BINARY GAME SAVE WORK [--renderer vulkan]
        [--fps 30|40|60|120|240] [--paced] [--uncapped]
        [--checkpoint FULL_STATE.bin | --capture-opening] [--activate-after-step 1]
        [--interpolate-before-load]
@@ -12,7 +12,7 @@ The tested public Forbidden Woods save works. The harness copies it, sets health
 to zero using the existing test poke, then presses A through the save prompt
 and Continue. Check the captures when using another save: dialogue timing can
 differ. WORK must not exist. Settings, saves, caches and traces stay in WORK.
-Run at most two game sessions at once. A Windows/Vulkan failure can be collected
+Run at most two game sessions at once. A Vulkan failure can be collected
 with the same script, without changing the game's logic or sharing game data.
 
 For the phase regression, supply a private full checkpoint during the Game Over
@@ -55,7 +55,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ("binary", "game", "save", "work"):
         parser.add_argument(name, type=lambda value: Path(value).resolve())
-    parser.add_argument("--renderer", choices=("metal", "vulkan"), default="vulkan")
+    parser.add_argument("--renderer", choices=("vulkan",), default="vulkan")
     parser.add_argument("--fps", type=int, choices=(30, 40, 60, 120, 240), default=60)
     parser.add_argument("--paced", action="store_true")
     parser.add_argument("--uncapped", action="store_true")

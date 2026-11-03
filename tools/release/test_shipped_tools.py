@@ -1,32 +1,26 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""The release's Python tools start as the Windows release starts them (issue #280).
+"""The release's Python tools start in an isolated interpreter (issue #280).
 
-The Windows release runs its tools with the official embeddable Python (tools/python). Its python314._pth sets
-sys.path to exactly the lines it lists (the standard library zip and tools/python itself), turns on isolated mode and
-leaves out site (no site-packages). So the folder of a script is not on sys.path, and a tool that imports a sibling
-module (actor_model.py imports notebook_model.py) must put its own folder there itself. On Windows every own model of
-the world editor failed to prepare with "No module named 'notebook_model'" until the tools located their siblings; a
-player worked around it by adding "..\\story_mods" to the ._pth by hand. The ._pth stays the official file
-(python-windows-files.json pins it): the tools find their own modules, on every platform and interpreter mode.
+The game runs its tools through a bootstrap, and a tool can be started with "python -I -S": then the folder of a
+script is not on sys.path and there is no site-packages. A tool that imports a sibling module (actor_model.py imports
+notebook_model.py) must put its own folder there itself; the tools find their own modules in every interpreter mode.
 
 Checks, with no game files:
 - every tools/story_mods script the game starts (runtime/src/mods/*.cpp) is a file the release ships (TOOL_FILES);
 - the game starts each of them through the bootstrap that puts the tool's folder on sys.path (BuildBridge::
-  tool_python, runtime/src/mods/guest_build.h), and each starts that way under the release Python with the tool's own
-  sys.path line taken out (the bootstrap alone is enough);
+  tool_python, runtime/src/mods/guest_build.h), and each starts that way under an isolated Python ("-I -S") with the
+  tool's own sys.path line taken out (the bootstrap alone is enough);
 - every shipped tool (TOOL_FILES and INSTALLER_FILES), copied into a folder laid out as the release is, starts from
-  another working directory under an interpreter that reads a copy of the official ._pth (macOS, Linux; "-I -S"
-  where that cannot be built), and every module it and the modules it loads import later, inside functions, resolves.
+  another working directory under an isolated Python ("-I -S"), and every module it and the modules it loads import
+  later, inside functions, resolves.
 """
-import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-import sysconfig
 import tempfile
 import unittest
 
@@ -35,9 +29,7 @@ ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 import package  # noqa: E402
 
-# The official python314._pth of the pinned embeddable zip (python-windows-files.json has its SHA-256).
-OFFICIAL_PTH = b"python314.zip\r\n.\r\n\r\n# Uncomment to run site.main() automatically\r\n#import site\r\n"
-# Shipped tools that need a package the embeddable Python doesn't have; the game and setup never start them.
+# Shipped tools that need a package outside the standard library; the game and setup never start them.
 NEEDS_PACKAGES = {"tools/wudextract.py": "Crypto"}  # manual disc reader: pycryptodome, see its usage text
 # Imports inside functions that put their module's folder on sys.path right before (the probe can't see that).
 PLACED_IMPORTS = {"guard"}  # shaderprep.py guard_template: tools/release
@@ -107,37 +99,7 @@ def bootstrap():
     return "".join(json.loads(part) for part in re.findall(r'"(?:[^"\\]|\\.)*"', match.group(1)))
 
 
-def release_python(package_dir):
-    """[interpreter] of a release-like tools/python: a link to this Python next to a copy of the official ._pth, with
-    the zip line pointing at this Python's standard library. None where the platform can't (Windows: python.exe
-    needs its DLL beside it)."""
-    if os.name == "nt":
-        return None
-    folder = os.path.join(package_dir, "tools", "python")
-    os.makedirs(folder)
-    executable = os.path.join(folder, "python")
-    os.symlink(os.path.realpath(sys.executable), executable)
-    stdlib = [sysconfig.get_path("stdlib"), sysconfig.get_path("platstdlib")]
-    dynload = os.path.join(sysconfig.get_path("platstdlib"), "lib-dynload")
-    lines = OFFICIAL_PTH.decode().replace("\r\n", "\n").split("\n")
-    lines = [entry for line in lines for entry in (stdlib + [dynload] if line == "python314.zip" else [line])]
-    with open(executable + "._pth", "w") as f:
-        f.write("\n".join(dict.fromkeys(lines)))
-    # Python reads the ._pth next to the path it resolves itself to; where that is the real interpreter (Linux follows
-    # the link), the copy is never read and the caller falls back to -I -S, which isolates the same way.
-    probe = subprocess.run([executable, "-c", "import sys; print(sys.flags.isolated, sys.flags.no_site)"],
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=60)
-    if probe.stdout.split() != ["1", "1"]:
-        return None
-    return [executable]
-
-
 class ShippedTools(unittest.TestCase):
-    def test_official_pth_is_the_pinned_one(self):
-        for pins in ("python-windows-files.json", "python-windows-arm64-files.json"):
-            with open(os.path.join(HERE, pins)) as f:
-                self.assertEqual(json.load(f)["files"]["python314._pth"], hashlib.sha256(OFFICIAL_PTH).hexdigest(), pins)
-
     def test_every_tool_the_game_starts_is_shipped(self):
         started = started_by_the_game()
         self.assertIn("tools/story_mods/actor_model.py", started)
@@ -167,7 +129,7 @@ class ShippedTools(unittest.TestCase):
                     text = text.replace("sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))", "pass")
                 with open(target, "w", encoding="utf-8") as f:
                     f.write(text)
-            python = release_python(tree) or [sys.executable, "-I", "-S"]
+            python = [sys.executable, "-I", "-S"]
             elsewhere = os.path.join(temporary, "elsewhere")
             os.makedirs(elsewhere)
             env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP")}
@@ -189,7 +151,7 @@ class ShippedTools(unittest.TestCase):
                 target = os.path.join(tree, rel)
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 shutil.copy2(os.path.join(ROOT, rel), target)
-            python = release_python(tree) or [sys.executable, "-I", "-S"]
+            python = [sys.executable, "-I", "-S"]
             probe = os.path.join(temporary, "probe", "probe.py")
             os.makedirs(os.path.dirname(probe))
             with open(probe, "w") as f:

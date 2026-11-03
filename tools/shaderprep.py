@@ -71,8 +71,8 @@ writes a LOCAL code-carrying headstart. Never distribute that generated file.
 """
 import os
 import sys
-# Windows' embeddable Python (the release's tools\python) runs isolated: it does not add the script's
-# folder to sys.path, so the sibling module is found explicitly.
+# Run isolated (python -I), Python does not add the script's folder to sys.path, so the sibling module is
+# found explicitly.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shaderprep_format as template_format  # noqa: E402
 import json
@@ -137,7 +137,7 @@ def yaz0_python(b):
     return bytes(out)
 
 
-YAZ0_SUFFIX = ".dll" if os.name == "nt" else ".dylib" if sys.platform == "darwin" else ".so"
+YAZ0_SUFFIX = ".so"
 # Release packages ship the decoder prebuilt (CMake target yaz0, tools/release/package.py);
 # a source checkout builds it on demand into build/.
 PACKAGED_YAZ0 = os.path.join(HERE, "lib", "libyaz0" + YAZ0_SUFFIX)
@@ -187,7 +187,7 @@ def _load_yaz0():
         if not os.path.exists(lib) or os.path.getmtime(lib) < os.path.getmtime(source):
             os.makedirs(os.path.dirname(lib), exist_ok=True)
             compiler = shlex.split(os.environ["CC"]) if os.environ.get("CC") else [shutil.which("clang") or shutil.which("gcc") or "clang"]
-            subprocess.check_call(compiler + ["-O2", "-shared"] + ([] if os.name == "nt" else ["-fPIC"]) + ["-o", lib, source])
+            subprocess.check_call(compiler + ["-O2", "-shared", "-fPIC", "-o", lib, source])
         return ctypes.CDLL(lib)
     except (OSError, subprocess.CalledProcessError):
         if os.path.isfile(PACKAGED_YAZ0):
@@ -757,25 +757,17 @@ ISSUE_URL = "https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/issues/177"
 EXPORT_NAME = "my-template.bin"
 
 
-def user_config_dirs(environ=None, platform=None, root=ROOT):
+def user_config_dirs(environ=None, root=ROOT):
     """The game's settings folders (runtime: host::config_dir), most specific first: WWHD_USER_DIR, a
-    portable release's data/user, then the per-user folder (macOS Application Support, Windows
-    %APPDATA%, Linux and the AppImage $XDG_CONFIG_HOME or ~/.config)."""
+    portable release's data/user, then the per-user folder ($XDG_CONFIG_HOME or ~/.config)."""
     environ = os.environ if environ is None else environ
-    platform = sys.platform if platform is None else platform
     home = environ.get("HOME") or os.path.expanduser("~")
     out = []
     if environ.get("WWHD_USER_DIR"):
         out.append(environ["WWHD_USER_DIR"])
     out += [os.path.join(root, "data", "user"), os.path.join(root, "user")]
-    if platform == "darwin":
-        out.append(os.path.join(home, "Library", "Application Support", "WWHD"))
-    elif platform.startswith("win"):
-        if environ.get("APPDATA"):
-            out.append(os.path.join(environ["APPDATA"], "WWHD"))
-    else:
-        out.append(os.path.join(environ["XDG_CONFIG_HOME"], "wwhd") if environ.get("XDG_CONFIG_HOME")
-                   else os.path.join(home, ".config", "wwhd"))
+    out.append(os.path.join(environ["XDG_CONFIG_HOME"], "wwhd") if environ.get("XDG_CONFIG_HOME")
+               else os.path.join(home, ".config", "wwhd"))
     seen, unique = set(), []
     for d in out:
         key = os.path.normcase(os.path.abspath(d))
@@ -796,7 +788,7 @@ def cache_files_in(directory):
     return files
 
 
-def find_player_caches(source=None, environ=None, platform=None, root=ROOT):
+def find_player_caches(source=None, environ=None, root=ROOT):
     """(folder, cache files): --from DIR (or one cache file), else the first live cache folder
     (<settings>/shader-prebuild/live) that has caches, else the legacy locations of earlier releases."""
     if source:
@@ -809,18 +801,14 @@ def find_player_caches(source=None, environ=None, platform=None, root=ROOT):
                 return d, cache_files_in(d)
         return source, []
     environ = os.environ if environ is None else environ
-    platform = sys.platform if platform is None else platform
-    configs = user_config_dirs(environ, platform, root)
+    configs = user_config_dirs(environ, root)
     for config in configs:
         d = os.path.join(config, "shader-prebuild", "live")
         if cache_files_in(d):
             return d, cache_files_in(d)
     # before the live folder (releases up to v0.2.10): shaders.bin and Vulkan recipes in the settings
-    # folder, its shadercache/ subfolder, and on macOS ~/Library/Caches/wwhd/shaders.bin
-    home = environ.get("HOME") or os.path.expanduser("~")
+    # folder and its shadercache/ subfolder
     legacy = []
-    if platform == "darwin":
-        legacy.append(os.path.join(home, "Library", "Caches", "wwhd"))
     for config in configs:
         legacy += [config, os.path.join(config, "shadercache")]
     for d in legacy:
@@ -958,7 +946,7 @@ def read_legacy_template(path):
     if not os.path.isfile(path):
         sys.exit("no state template at %s\n"
                  "make one from your own runtime cache after playing for a while:\n"
-                 "  tools/shaderprep.py template ~/Library/Caches/wwhd/shaders.bin" % path)
+                 "  tools/shaderprep.py template ~/.config/wwhd/shader-prebuild/live/shaders.bin" % path)
     with open(path, "rb") as source:
         d = source.read()
     if d[:4] != b"WWHT":

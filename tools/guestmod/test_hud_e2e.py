@@ -83,7 +83,7 @@ def main():
     seed.add_argument("--boot", action="store_true", help="boot the copied save and create a regional full state")
     parser.add_argument("--keep-state", action="store_true", help="retain the private state for subsequent cases")
     parser.add_argument("--first-frame", type=int, help="first consecutive dump frame (700 with a state, 3000 at boot)")
-    parser.add_argument("--renderer", choices=("metal", "vulkan"), required=True)
+    parser.add_argument("--renderer", choices=("vulkan",), required=True)
     parser.add_argument("--package", choices=("hud-demo", "button-icons"), required=True)
     parser.add_argument("--fps", type=int, choices=(30, 60), default=30)
     parser.add_argument("--layout", choices=("labels", "position", "custom"), default="labels")

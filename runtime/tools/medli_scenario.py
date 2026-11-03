@@ -9,7 +9,7 @@ The optional sword cheat exercises the production cheat service before this rout
 Player saves, states, actor dumps and screenshots stay in WORK, never in Git.
 
 usage: medli_scenario.py BINARY GAME SAVE WORK --cache-dir DIR
-       [--renderer metal|vulkan] [--mode 30|60|120|true60] [--cheat]
+       [--renderer vulkan] [--mode 30|60|120|true60] [--cheat]
        [--expect absent|present] [--portable STATE] [--turbo]
 SAVE is cking.sav or a folder with user/cking.sav. Its Quest Log 1 must be early,
 before Quill's Dragon Roost conversation. WORK must not already exist.
@@ -66,7 +66,7 @@ def main():
     for name in ("binary", "game", "save", "work"):
         ap.add_argument(name, type=Path)
     ap.add_argument("--cache-dir", required=True, type=Path)
-    ap.add_argument("--renderer", choices=("metal", "vulkan"), default="metal")
+    ap.add_argument("--renderer", choices=("vulkan",), default="vulkan")
     ap.add_argument("--mode", choices=("30", "60", "120", "true60"), default="30")
     ap.add_argument("--expect", choices=("absent", "present"), default="present")
     ap.add_argument("--cheat", action="store_true")

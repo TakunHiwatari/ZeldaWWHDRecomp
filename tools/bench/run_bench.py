@@ -65,7 +65,6 @@ def load1():
         return -1.0
 
 
-
 def benchmark_pids(process_listing, own_pid):
     found = []
     for line in process_listing.splitlines():
@@ -257,7 +256,6 @@ def summarize(windows):
     return {k: statistics.fmean([w[k] for w in windows if k in w]) for k in keys}
 
 
-
 def run_statistics(values):
     """Statistics over runs; inclusive quartiles are defined for small samples too."""
     q1, _, q3 = statistics.quantiles(values, n=4, method="inclusive") if len(values) > 1 else [values[0]] * 3
@@ -400,9 +398,7 @@ def run_once(args, variant, env_extra, index, out_dir):
     if args.stutter_trace:
         env["WWHD_VK_STUTTER_TRACE"] = os.path.abspath(os.path.join(run_dir, "stutter.csv"))
     command = [os.path.abspath(binary), "--game", os.path.abspath(args.game), "--save", "save"]
-    relevant_host_env = {"VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_INSTANCE_LAYERS",
-                         "VK_LAYER_PATH", "MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS",
-                         "MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS"}
+    relevant_host_env = {"VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_INSTANCE_LAYERS", "VK_LAYER_PATH"}
     with open(os.path.join(run_dir, "invocation.json"), "w") as invocation:
         json.dump({"command": command, "cwd": os.path.abspath(run_dir),
                    "env": {k: v for k, v in env.items() if k.startswith("WWHD_") or k in relevant_host_env}},
@@ -522,11 +518,11 @@ def main():
     p.add_argument("--fps", choices=["30", "60", "120", "240", "true60"], default="30",
                    help="60, 120, 240 = frame interpolation (120/240: paced unless WWHD_INTERP_PACED=0)")
     p.add_argument("--display-hz", type=int, help="WWHD_DISPLAY_HZ: the display refresh rate frame interpolation is "
-                   "capped to (0: no cap; default: the detected one, e.g. 120 on a ProMotion Mac)")
-    p.add_argument("--renderer", choices=["vulkan", "metal"], default="vulkan")
+                   "capped to (0: no cap; default: the detected one, e.g. 120 on a 120 Hz display)")
+    p.add_argument("--renderer", choices=["vulkan"], default="vulkan")
     p.add_argument("--visible", action="store_true",
                    help="show the game windows (presentation, swapchain and vsync pacing are only exercised then)")
-    p.add_argument("--uncapped", action="store_true", help="uncapped throughput on either renderer, not gameplay pacing")
+    p.add_argument("--uncapped", action="store_true", help="uncapped throughput, not gameplay pacing")
     p.add_argument("--seconds", type=float, default=60, help="scenario length in game seconds after --origin")
     # the state load restores the whole game state, so it only needs the boot to have finished; A
     # presses from frame 120 skip the intro and title (validated 2026-10-07 at loads 360 and 600)

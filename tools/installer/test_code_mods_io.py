@@ -1,9 +1,7 @@
 """The game's metadata reader (runtime/tools/code_mods_io_test.cpp) polls in a tight loop while setup's
 atomic publisher replaces the file 500 times (issue #282). Every publish and every read must succeed.
-On Windows every publish must take the POSIX-semantics rename, not the os.replace fallback.
 Synthetic temporary data only."""
 from pathlib import Path
-import os
 import subprocess
 import sys
 import tempfile
@@ -19,13 +17,6 @@ def main():
         path = Path(scratch) / 'status, progress.json'
         value = {'stage': 'building', 'payload': 'x' * (512 * 1024), 'done': -1}
         code_mods.atomic_json(path, value)
-        fallbacks = []
-        real_replace = code_mods.os.replace
-
-        def replace(src, dst):
-            fallbacks.append(src)
-            real_replace(src, dst)
-        code_mods.os.replace = replace
         reader = subprocess.Popen([sys.argv[1], str(path)], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, text=True)
         errors, published = [], 0
@@ -39,7 +30,6 @@ def main():
         except BaseException as error:
             errors.append(error)
         finally:
-            code_mods.os.replace = real_replace
             # A reader that already exited (its own message, an assertion, is above) closed the pipe.
             for action in (lambda: reader.stdin.write('stop\n'), reader.stdin.flush, reader.stdin.close):
                 try:
@@ -54,9 +44,7 @@ def main():
                              'its message is above' % (code, published))
         assert not errors, errors
         assert reads.isdigit() and int(reads) > 0, reads
-        if os.name == 'nt':
-            assert not fallbacks, '%d of %d publishes fell back to os.replace' % (len(fallbacks), PUBLISHES)
-        print('%d publishes, %d concurrent reads, %d os.replace fallbacks' % (PUBLISHES, int(reads), len(fallbacks)))
+        print('%d publishes, %d concurrent reads' % (PUBLISHES, int(reads)))
 
 
 if __name__ == '__main__':

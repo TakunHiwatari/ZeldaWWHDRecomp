@@ -418,26 +418,19 @@ class PlayerCaches(unittest.TestCase):
         (live/'vulkan-shaders').mkdir();(live/'vulkan-shaders'/'spirv.bin').write_bytes(b'\x03\x02\x23\x07spirv')
         return live
 
-    def test_cache_folders_per_platform(self):
+    def test_cache_folders(self):
         home=self.root/'home';release=self.root/'release'
-        mac=prep.user_config_dirs({'HOME':str(home)},'darwin',str(release))
-        self.assertIn(str(home/'Library'/'Application Support'/'WWHD'),mac)
-        self.assertEqual(mac[0],str(release/'data'/'user'))  # a portable release first
-        win=prep.user_config_dirs({'HOME':str(home),'APPDATA':str(self.root/'AppData')},'win32',str(release))
-        self.assertEqual(win[-1],str(self.root/'AppData'/'WWHD'))
-        self.assertEqual(prep.user_config_dirs({'HOME':str(home)},'linux',str(release))[-1],str(home/'.config'/'wwhd'))
-        xdg=prep.user_config_dirs({'HOME':str(home),'XDG_CONFIG_HOME':str(self.root/'x')},'linux',str(release))
+        dirs=prep.user_config_dirs({'HOME':str(home)},str(release))
+        self.assertEqual(dirs[0],str(release/'data'/'user'))  # a portable release first
+        self.assertEqual(dirs[-1],str(home/'.config'/'wwhd'))
+        xdg=prep.user_config_dirs({'HOME':str(home),'XDG_CONFIG_HOME':str(self.root/'x')},str(release))
         self.assertEqual(xdg[-1],str(self.root/'x'/'wwhd'))
-        self.assertEqual(prep.user_config_dirs({'HOME':str(home),'WWHD_USER_DIR':str(self.root/'u')},'linux',str(release))[0],str(self.root/'u'))
+        self.assertEqual(prep.user_config_dirs({'HOME':str(home),'WWHD_USER_DIR':str(self.root/'u')},str(release))[0],str(self.root/'u'))
         # found: the live folder; only shaders.bin and *.recipes, never the driver cache or SPIR-V
         live=self.player_folder(home/'.config'/'wwhd')
-        folder,files=prep.find_player_caches(None,{'HOME':str(home)},'linux',str(release))
+        folder,files=prep.find_player_caches(None,{'HOME':str(home)},str(release))
         self.assertEqual(folder,str(live))
         self.assertEqual(sorted(os.path.basename(f) for f in files),['shaders.bin','vk-0123456789ab.bin.recipes'])
-        # legacy macOS location, when there is no live folder
-        legacy=home/'Library'/'Caches'/'wwhd';legacy.mkdir(parents=True)
-        (legacy/'shaders.bin').write_bytes((live/'shaders.bin').read_bytes())
-        self.assertEqual(prep.find_player_caches(None,{'HOME':str(home)},'darwin',str(release))[0],str(legacy))
         # --from: the live folder itself, the settings folder above it, or one file
         self.assertEqual(prep.find_player_caches(str(home/'.config'/'wwhd'))[0],str(live))
         self.assertEqual(prep.find_player_caches(str(live/'shaders.bin'))[1],[str(live/'shaders.bin')])

@@ -15,7 +15,7 @@ import sys
 import tempfile
 import zlib
 
-# Windows' embeddable Python runs isolated: the script's own folder is not on sys.path, so the
+# Run isolated (python -I), Python leaves the script's own folder off sys.path, so the
 # sibling modules are found through it explicitly (issue #280).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import notebook_model as base  # noqa: E402

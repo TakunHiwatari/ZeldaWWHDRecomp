@@ -85,7 +85,7 @@ def main():
     for name in ("binary", "game", "save", "work"):
         parser.add_argument(name, nargs="?", type=lambda p: str(Path(p).resolve()))
     parser.add_argument("--state", help="local full checkpoint, never uploaded or committed")
-    parser.add_argument("--renderer", choices=("metal", "vulkan", "both"), default="both")
+    parser.add_argument("--renderer", choices=("vulkan",), default="vulkan")
     parser.add_argument("--check", help="check captures without running the game")
     parser.add_argument("--roi", nargs=4, type=int, default=(430, 0, 690, 330),
                         metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"))
@@ -97,7 +97,7 @@ def main():
         parser.error("supply BINARY GAME SAVE WORK and --state, or --check DIRECTORY")
     if not Path(args.state).is_file():
         parser.error("checkpoint does not exist")
-    renderers = ("metal", "vulkan") if args.renderer == "both" else (args.renderer,)
+    renderers = (args.renderer,)
     results = [run(args, renderer) for renderer in renderers]
     return 0 if all(results) else 1
 

@@ -31,7 +31,7 @@ def main():
     parser.add_argument('--save', type=Path, required=True)
     parser.add_argument('--state-dir', type=Path)
     parser.add_argument('--boot', action='store_true', help='Boot from copied normal saves without loading a full state')
-    parser.add_argument('--renderer', choices=('metal', 'vulkan'), default='metal')
+    parser.add_argument('--renderer', choices=('vulkan',), default='vulkan')
     parser.add_argument('--ppc-clang', default=os.environ.get('WWHD_PPC_CLANG', 'clang'))
     parser.add_argument('--ppc-lld', default=os.environ.get('WWHD_PPC_LLD', 'ld.lld'))
     parser.add_argument('--heart-ticker', type=Path, default=Path(os.environ.get('WWHD_HEART_TICKER') or REPO.parent / 'ZeldaWWHDMods/heart-ticker'),

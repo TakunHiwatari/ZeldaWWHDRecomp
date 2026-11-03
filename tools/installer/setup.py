@@ -8,8 +8,7 @@ disc dump:
      already extracted game folder;
   2. extracts the game files (tools/bin/wwhd-extract);
   3. translates the game's PowerPC code to C (tools/recomp/recomp.py);
-  4. compiles that code with a C compiler (Apple's Command Line Tools on macOS, a pinned llvm-mingw
-     on Windows, a pinned zig toolchain on Linux; downloaded and checked automatically);
+  4. compiles that code with a C compiler (a pinned zig toolchain; downloaded and checked automatically);
   5. links it with the prebuilt runtime (sdk/) into the game executable and starts it.
 
 Run it again to play, to repair the installation, or to update after downloading a new release.
@@ -57,140 +56,18 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# Windows embeddable Python runs in isolated mode: it does not add the script
-# directory to sys.path. Resolve shipped sibling modules explicitly.
+# Resolve shipped sibling modules explicitly (the script may run with python -I, which does not add
+# the script directory to sys.path).
 sys.path.insert(0, HERE)
 import code_mods  # noqa: E402
 from code_mods import atomic_replace  # noqa: E402
-import decomp_setup  # noqa: E402
 PKG = os.path.normpath(os.path.join(HERE, "..", ".."))
 # Portable release (portable.txt in the release folder): everything setup and the game create stays
 # in <release folder>/data. Without the marker: the per-user locations of earlier releases.
 PORTABLE = os.path.isfile(os.path.join(PKG, "portable.txt"))
-# no __pycache__ anywhere (Apple's Python would put it under ~/Library/Caches)
+# no __pycache__ anywhere
 sys.dont_write_bytecode = True
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
-IS_MAC = sys.platform == "darwin"
-IS_WIN = sys.platform.startswith("win")
-IS_LINUX = not IS_MAC and not IS_WIN
-EXE_SUFFIX = ".exe" if IS_WIN else ""
-
-
-# ---------------------------------------------------------------------------------------------
-# long paths on Windows (issue #144)
-#
-# Windows limits ordinary paths to MAX_PATH (260 UTF-16 units with the terminating NUL), unless a path
-# carries the extended-length prefix \\?\ (an absolute, normalised path; up to about 32767 units).
-# Windows' "Extract All" puts the release folder inside a folder of the same name, and the longest
-# files of the pinned llvm-mingw archive are 117-118 characters deep, so unpacking the compiler from
-# a release in Downloads can exceed MAX_PATH. Setup's own file operations (unpacking, moving and
-# deleting the compiler, game files, generated code, caches) therefore use longpath(); messages and
-# the log keep showing the normal path (plain_path / plain_text).
-
-LONGPATH_PREFIX = "\\\\?\\"
-WINDOWS_MAX_PATH = 259  # characters of a full path without the extended-length prefix (MAX_PATH - NUL)
-# The deepest path the game, wwhd-extract and the compiler create, read or start below the data folder.
-# These programs use ordinary Windows paths (no \\?\; the game declares longPathAware, which only helps
-# where Windows has long paths enabled), so the data folder + this must stay within MAX_PATH. The deepest
-# ones are names nobody here chooses:
-#   game\content\Common\AudioRes\stream\Kugutu_Taraba_Intro_CK.w.32.dspadpcm.bfstm         (78, a game file)
-#   toolchain\llvm-mingw-20260922-ucrt-aarch64\bin\aarch64-w64-mingw32-clang++.exe          (78, the compiler)
-# Every name the game and setup choose themselves stays within 64 (test_setup.LongPaths), e.g.
-#   user\shader-prebuild\live\vk-<12 hex>.bin.recipes.t<8 hex>                              (63)
-#   user\shader-prebuild\generation-<8>\manifest.json.t<8>                                  (64)
-# The compiler reads its headers through LLVM, which widens long paths itself; setup unpacks, moves and
-# deletes the compiler with \\?\ paths (its unused Python/lldb files are 128 deep, 139 while unpacking).
-DEEPEST_DATA_PATH = 78
-MAX_DATA_DIR_CHARS = WINDOWS_MAX_PATH - 1 - DEEPEST_DATA_PATH  # 180 (the 1: the separator after it)
-
-
-# Extended-length paths need a Python whose own path functions join with backslashes: shutil, os.walk
-# and zipfile append names with os.path.join, and Windows takes a \\?\ path literally ("/" is no
-# separator there). The release's Python is such a one; MSYS2's Python (used by some CI jobs) joins with
-# "/", so there setup keeps ordinary paths.
-NATIVE_WINDOWS_PATHS = IS_WIN and os.path.join("a", "b") == "a\\b"
-
-
-def windows_path(p):
-    """p as a normalised Windows path with backslashes, whatever separator the Python flavour uses (MSYS2's
-    Python writes "/"): no "." or ".." components, no doubled separators; a drive root keeps its backslash."""
-    p = os.fspath(p).replace("/", "\\")
-    if p.startswith("\\\\"):  # \\server\share\...
-        parts = p[2:].split("\\")
-        root, rest = "\\\\" + "\\".join(parts[:2]) + "\\", parts[2:]
-    elif len(p) >= 2 and p[1] == ":":
-        root, rest = p[:2] + "\\", p[2:].split("\\")
-    else:
-        root, rest = "", p.split("\\")
-    out = []
-    for part in rest:
-        if part in ("", "."):
-            continue
-        if part == "..":
-            if out:
-                out.pop()
-            continue
-        out.append(part)
-    return (root + "\\".join(out)) if (root or out) else "."
-
-
-def longpath(p, windows=None):
-    """p for Windows file APIs without the MAX_PATH limit: the absolute, normalised path with backslashes
-    and the extended-length prefix (\\\\?\\C:\\..., \\\\?\\UNC\\server\\share\\... for a network share).
-    Unchanged on other platforms and with a Python that joins paths with "/" (NATIVE_WINDOWS_PATHS).
-    windows=True: the string form only (tests simulate Windows anywhere). Use it only for the file operation
-    itself, never in messages."""
-    if not (NATIVE_WINDOWS_PATHS if windows is None else windows):
-        return p
-    p = os.fspath(p)
-    if p.startswith(LONGPATH_PREFIX) or p.startswith("\\\\.\\"):
-        return p
-    p = windows_path(os.path.abspath(p) if windows is None else p)
-    if p.startswith("\\\\"):  # \\server\share\...
-        return LONGPATH_PREFIX + "UNC\\" + p[2:]
-    return LONGPATH_PREFIX + p
-
-
-def plain_path(p):
-    """The normal form of a path longpath() made (for messages and the log)."""
-    p = os.fspath(p)
-    if p.startswith(LONGPATH_PREFIX + "UNC\\"):
-        return "\\\\" + p[len(LONGPATH_PREFIX) + 4:]
-    if p.startswith(LONGPATH_PREFIX):
-        return p[len(LONGPATH_PREFIX):]
-    return p
-
-
-def plain_text(text):
-    """text (an error message) with every extended-length path shown in its normal form."""
-    text = str(text)
-    # as repr() writes it (an OSError's message quotes its file name with doubled backslashes), then as it is
-    for bs in ("\\\\", "\\"):
-        prefix = bs * 2 + "?" + bs
-        text = text.replace(prefix + "UNC" + bs, bs * 2).replace(prefix, "")
-    return text
-
-
-def path_length_problem(data_dir, package=None, windows=None):
-    """None, or the message that stops setup before it downloads anything when the data folder is too
-    deep for Windows: the game, wwhd-extract and the compiler would fail on their deepest files
-    (DEEPEST_DATA_PATH). package: the release folder; when the data folder is inside it (a portable
-    release), that is the folder the player moves."""
-    if not (IS_WIN if windows is None else windows):
-        return None
-    data_dir = windows_path(plain_path(data_dir))
-    if len(data_dir) <= MAX_DATA_DIR_CHARS:
-        return None
-    if package and data_dir.rsplit("\\", 1)[0].lower() == windows_path(package).lower():
-        package = windows_path(package)
-        limit = MAX_DATA_DIR_CHARS - (len(data_dir) - len(package))
-        return ("This folder's path is too long for Windows (%d characters, at most %d work). Move the Wind "
-                "Waker HD folder to a shorter place such as C:\\Games\\WindWakerHD and start it again."
-                % (len(package), limit))
-    return ("The install folder's path is too long for Windows (%d characters, at most %d work). Choose a "
-            "shorter place such as C:\\Games\\WindWakerHD and start it again." % (len(data_dir), MAX_DATA_DIR_CHARS))
-
-
 APP_NAME = "Wind Waker HD"
 TITLE_IDS = {
     "0005000010143500": "USA",
@@ -250,7 +127,7 @@ class Log:
 
     def write(self, text):
         if self.f:
-            self.f.write(plain_text(text).rstrip("\n") + "\n")
+            self.f.write(str(text).rstrip("\n") + "\n")
             self.f.flush()
 
 
@@ -276,7 +153,7 @@ GUI = None  # Protocol when running under the graphical installer
 
 
 def say(text=""):
-    text = plain_text(text)  # never a \\?\ path in what the player reads (longpath)
+    text = str(text)
     if GUI:
         GUI.emit({"event": "log", "text": text})
     else:
@@ -416,8 +293,8 @@ def clean_path(s):
     s = s.strip()
     if len(s) >= 2 and s[0] == s[-1] and s[0] in "'\"":
         s = s[1:-1]
-    elif not IS_WIN:
-        s = re.sub(r"\\(.)", r"\1", s)  # drag and drop in macOS/Linux terminals escapes spaces
+    else:
+        s = re.sub(r"\\(.)", r"\1", s)  # drag and drop in terminals escapes spaces
     return os.path.abspath(os.path.expanduser(s)) if s else ""
 
 
@@ -425,14 +302,6 @@ def native_dialog(title, folder, filetypes):
     if os.environ.get("WWHD_SETUP_NO_DIALOGS"):
         return None
     try:
-        if IS_MAC:
-            what = "choose folder" if folder else "choose file"
-            script = 'POSIX path of (%s with prompt "%s")' % (what, title.replace('"', "'"))
-            p = subprocess.run(["osascript", "-e", script], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            out = p.stdout.decode("utf-8").strip()
-            return out.rstrip("/") if p.returncode == 0 and out else None
-        if IS_WIN:
-            return win_folder_dialog(title) if folder else win_file_dialog(title, filetypes)
         if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
             return None
         if shutil.which("zenity"):
@@ -447,128 +316,6 @@ def native_dialog(title, folder, filetypes):
         return out if p.returncode == 0 and out else None
     except OSError:
         return None
-
-
-# ---------------------------------------------------------------------------------------------
-# Windows: dialogs and shortcuts through the Windows API (ctypes)
-
-
-def _win_com():
-    import ctypes
-    ctypes.windll.ole32.CoInitializeEx(None, 2)  # COINIT_APARTMENTTHREADED (dialogs and shell objects need STA)
-    return ctypes
-
-
-def win_file_dialog(title, filetypes):
-    """The standard Open dialog (GetOpenFileNameW). Returns the chosen file or None."""
-    ctypes = _win_com()
-    from ctypes import wintypes
-
-    class OPENFILENAMEW(ctypes.Structure):
-        _fields_ = [("lStructSize", wintypes.DWORD), ("hwndOwner", wintypes.HWND), ("hInstance", wintypes.HINSTANCE),
-                    ("lpstrFilter", wintypes.LPCWSTR), ("lpstrCustomFilter", wintypes.LPWSTR),
-                    ("nMaxCustFilter", wintypes.DWORD), ("nFilterIndex", wintypes.DWORD), ("lpstrFile", wintypes.LPWSTR),
-                    ("nMaxFile", wintypes.DWORD), ("lpstrFileTitle", wintypes.LPWSTR), ("nMaxFileTitle", wintypes.DWORD),
-                    ("lpstrInitialDir", wintypes.LPCWSTR), ("lpstrTitle", wintypes.LPCWSTR), ("Flags", wintypes.DWORD),
-                    ("nFileOffset", wintypes.WORD), ("nFileExtension", wintypes.WORD), ("lpstrDefExt", wintypes.LPCWSTR),
-                    ("lCustData", wintypes.LPARAM), ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", wintypes.LPCWSTR),
-                    ("pvReserved", ctypes.c_void_p), ("dwReserved", wintypes.DWORD), ("FlagsEx", wintypes.DWORD)]
-
-    # "name\0pattern\0...\0\0", the same filters the dialog had before ("All files" last)
-    flt = ctypes.create_unicode_buffer("".join("%s\0%s\0" % (n, p) for n, p in (filetypes or [])) +
-                                       "All files (*.*)\0*.*\0\0")
-    buf = ctypes.create_unicode_buffer(32768)
-    ofn = OPENFILENAMEW()
-    ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
-    ofn.lpstrFilter = ctypes.cast(flt, wintypes.LPCWSTR)
-    ofn.nFilterIndex = 1
-    ofn.lpstrFile = ctypes.cast(buf, wintypes.LPWSTR)
-    ofn.nMaxFile = len(buf)
-    ofn.lpstrTitle = title
-    ofn.Flags = 0x00080000 | 0x00001000 | 0x00000800 | 0x00000008  # EXPLORER | FILEMUSTEXIST | PATHMUSTEXIST | NOCHANGEDIR
-    get = ctypes.windll.comdlg32.GetOpenFileNameW
-    get.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
-    get.restype = wintypes.BOOL
-    return buf.value if get(ctypes.byref(ofn)) and buf.value else None
-
-
-def win_folder_dialog(title):
-    """The standard folder picker (SHBrowseForFolderW). Returns the chosen folder or None."""
-    ctypes = _win_com()
-    from ctypes import wintypes
-
-    class BROWSEINFOW(ctypes.Structure):
-        _fields_ = [("hwndOwner", wintypes.HWND), ("pidlRoot", ctypes.c_void_p), ("pszDisplayName", wintypes.LPWSTR),
-                    ("lpszTitle", wintypes.LPCWSTR), ("ulFlags", wintypes.UINT), ("lpfn", ctypes.c_void_p),
-                    ("lParam", wintypes.LPARAM), ("iImage", ctypes.c_int)]
-
-    shell32 = ctypes.windll.shell32
-    shell32.SHBrowseForFolderW.argtypes = [ctypes.POINTER(BROWSEINFOW)]
-    shell32.SHBrowseForFolderW.restype = ctypes.c_void_p
-    shell32.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR]
-    shell32.SHGetPathFromIDListW.restype = wintypes.BOOL
-    ctypes.windll.ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
-    name = ctypes.create_unicode_buffer(260)
-    bi = BROWSEINFOW()
-    bi.pszDisplayName = ctypes.cast(name, wintypes.LPWSTR)
-    bi.lpszTitle = title
-    bi.ulFlags = 0x0001 | 0x0040  # BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE (resizable, "Make New Folder")
-    pidl = shell32.SHBrowseForFolderW(ctypes.byref(bi))
-    if not pidl:
-        return None
-    path = ctypes.create_unicode_buffer(32768)
-    ok = shell32.SHGetPathFromIDListW(pidl, path)
-    ctypes.windll.ole32.CoTaskMemFree(pidl)
-    return path.value if ok and path.value else None
-
-
-def win_known_folder(csidl):
-    """A shell folder (SHGetFolderPathW): 0x02 the Start menu's Programs, 0x10 the Desktop."""
-    import ctypes
-    buf = ctypes.create_unicode_buffer(32768)
-    if ctypes.windll.shell32.SHGetFolderPathW(None, csidl, None, 0, buf) != 0 or not buf.value:
-        raise OSError("SHGetFolderPathW(0x%x) failed" % csidl)
-    return buf.value
-
-
-def win_shortcut(link, target, arguments="", workdir="", icon=""):
-    """Writes a Windows shortcut (.lnk) with the shell's ShellLink object (IShellLinkW + IPersistFile)."""
-    ctypes = _win_com()
-    import uuid
-    from ctypes import wintypes
-
-    def guid(s):
-        return (ctypes.c_ubyte * 16).from_buffer_copy(uuid.UUID(s).bytes_le)
-
-    def method(obj, index, *argtypes):  # a COM method by its vtable slot; HRESULT failures raise OSError
-        vtbl = ctypes.cast(ctypes.cast(obj, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
-        return lambda *a: ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, *argtypes)(vtbl[index])(obj, *a)
-
-    def release(obj):
-        vtbl = ctypes.cast(ctypes.cast(obj, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
-        ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl[2])(obj)
-
-    clsid_shell_link = guid("00021401-0000-0000-c000-000000000046")
-    iid_shell_link_w = guid("000214f9-0000-0000-c000-000000000046")
-    iid_persist_file = guid("0000010b-0000-0000-c000-000000000046")
-    create = ctypes.windll.ole32.CoCreateInstance
-    create.restype = ctypes.HRESULT
-    sl, pf = ctypes.c_void_p(), ctypes.c_void_p()
-    create(ctypes.byref(clsid_shell_link), None, 1, ctypes.byref(iid_shell_link_w), ctypes.byref(sl))  # INPROC_SERVER
-    try:
-        method(sl, 20, wintypes.LPCWSTR)(target)                     # IShellLinkW::SetPath
-        method(sl, 11, wintypes.LPCWSTR)(arguments)                  # SetArguments
-        method(sl, 9, wintypes.LPCWSTR)(workdir)                     # SetWorkingDirectory
-        if icon:
-            method(sl, 17, wintypes.LPCWSTR, ctypes.c_int)(icon, 0)  # SetIconLocation
-        method(sl, 0, ctypes.c_void_p, ctypes.c_void_p)(ctypes.byref(iid_persist_file), ctypes.byref(pf))  # QueryInterface
-        try:
-            method(pf, 6, wintypes.LPCWSTR, wintypes.BOOL)(link, True)  # IPersistFile::Save
-        finally:
-            release(pf)
-    finally:
-        release(sl)
-    return link
 
 
 # ---------------------------------------------------------------------------------------------
@@ -663,10 +410,6 @@ def default_data_dir():
 
 def legacy_data_dir():
     """Where releases before 0.2 installed (and where a non-portable setup still does)."""
-    if IS_MAC:
-        return os.path.expanduser("~/Library/Application Support/wwhd")
-    if IS_WIN:
-        return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~\\AppData\\Local"), "WWHD")
     base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
     return os.path.join(base, "wwhd")
 
@@ -714,9 +457,8 @@ def local_copy(name, sha256):
 def download_error(url, e):
     text = str(e)
     if "CERTIFICATE_VERIFY_FAILED" in text or "certificate verify failed" in text:
-        why = ("the secure connection's certificate could not be checked. Either Windows lacks a root certificate "
-               "that it normally fetches on demand, or an antivirus or security program or a proxy intercepts "
-               "HTTPS connections")
+        why = ("the secure connection's certificate could not be checked. Either a root certificate is missing, "
+               "or an antivirus or security program or a proxy intercepts HTTPS connections")
     else:
         why = "%s." % text.rstrip(".")
     name = os.path.basename(url.split("?")[0])
@@ -728,29 +470,11 @@ def download_error(url, e):
 DOWNLOAD_ATTEMPTS = 6
 
 
-def windows_curl():
-    """Windows' own curl.exe (Windows 10 1803 and later). It verifies certificates through Windows,
-    which fetches missing root certificates on demand; Python's ssl module only reads the store as it
-    is, so a fresh Windows can fail there with "unable to get local issuer certificate" (issue #113)."""
-    if os.name != "nt":
-        return None
-    path = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "curl.exe")
-    return path if os.path.isfile(path) else None
-
-
-def curl_download(curl, url, tmp):
-    """Downloads url to tmp with curl.exe (resuming tmp); True when curl reports success."""
-    say("  Python could not verify the certificate; downloading with Windows' curl instead.")
-    cmd = [curl, "--location", "--fail", "--silent", "--show-error", "--retry", "5", "--continue-at", "-",
-           "--output", tmp, url]
-    return subprocess.run(cmd).returncode == 0
-
-
 def download(url, dst, sha256, size_hint, label, attempts=DOWNLOAD_ATTEMPTS, wait=2.0):
     """Downloads url to dst with a progress bar and checks the SHA-256 before keeping it. Interrupted
     downloads are retried and resume where they stopped (HTTP range requests); a copy the player
     downloaded themselves is used instead when present (local_copy). sha256 None: the caller checks the
-    content itself (the decomp source: its unpacked tree, decomp_setup.py)."""
+    content itself."""
     name = os.path.basename(url.split("?")[0])
     own = local_copy(name, sha256) if sha256 else None
     if own:
@@ -791,9 +515,6 @@ def download(url, dst, sha256, size_hint, label, attempts=DOWNLOAD_ATTEMPTS, wai
             if getattr(e, "code", None) == 416 and os.path.isfile(tmp):  # a stale or oversized partial file
                 os.remove(tmp)
             if "CERTIFICATE_VERIFY_FAILED" in str(e):
-                curl = windows_curl()
-                if curl and curl_download(curl, url, tmp):
-                    break
                 raise download_error(url, e)
             if attempt == attempts - 1:
                 raise download_error(url, e)
@@ -824,23 +545,11 @@ def ensure_setup_python(data_dir, prefer_system=True):
     """Select/provision trusted host Python for guest builds and local setup services.
 
     The installer owns downloads; guest setup scripts receive no additional capabilities.
-    Windows always uses the release's audited embeddable distribution (issue #58).
     """
-    if IS_WIN:
-        executable = os.path.join(PKG, "tools", "python", "python.exe")
-        if not python_setup_capable(executable):
-            raise SetupError("The bundled Python lacks Python 3.14 compression.zstd support. "
-                             "Download the current complete Windows release; no Python will be downloaded by setup.")
-        return executable
     if prefer_system and python_setup_capable(sys.executable):
         return sys.executable
     arch = host_arch()
-    if IS_MAC:
-        key = {"aarch64": "macos", "x86_64": "macos-x86_64"}.get(arch)
-    elif IS_LINUX:
-        key = {"aarch64": "linux-aarch64", "x86_64": "linux"}.get(arch)
-    else:
-        key = None
+    key = {"aarch64": "linux-aarch64", "x86_64": "linux"}.get(arch)
     if key is None:
         raise SetupError("No private setup Python is available for this platform/architecture")
     pin = load_toolchains()["python"][key]
@@ -859,7 +568,7 @@ def ensure_setup_python(data_dir, prefer_system=True):
     stage = os.path.join(root, "unpack.tmp")
     say("  Installing private Python 3.14 for local mod setup (system Python is unchanged).")
     download(pin["url"], archive, pin["sha256"], pin.get("size"), "setup Python")
-    shutil.rmtree(longpath(stage), ignore_errors=True)
+    shutil.rmtree(stage, ignore_errors=True)
     os.makedirs(stage)
     try:
         # Only the SHA-verified, maintainer-pinned standalone archive reaches extraction.
@@ -870,13 +579,13 @@ def ensure_setup_python(data_dir, prefer_system=True):
         staged = os.path.join(stage, "python", "bin", "python3")
         if not python_setup_capable(staged):
             raise SetupError("The pinned Python cannot run compression.zstd on this computer")
-        shutil.rmtree(longpath(os.path.join(root, "python")), ignore_errors=True)
+        shutil.rmtree(os.path.join(root, "python"), ignore_errors=True)
         os.replace(os.path.join(stage, "python"), os.path.join(root, "python"))
         with open(marker + ".tmp", "w") as f:
             f.write(pin["sha256"] + "\n")
         os.replace(marker + ".tmp", marker)
     finally:
-        shutil.rmtree(longpath(stage), ignore_errors=True)
+        shutil.rmtree(stage, ignore_errors=True)
         if os.path.exists(archive):
             os.remove(archive)
     return executable
@@ -905,66 +614,12 @@ def repair_guest_python(data_dir):
     say("Local mod setup Python is ready (compression.zstd verified).")
 
 
-CLT_DIR = "/Library/Developer/CommandLineTools"
-
-
-def use_installed_clt(ok):
-    """Point xcrun at the installed Command Line Tools (DEVELOPER_DIR, for setup and what it starts) when the
-    developer folder macOS uses doesn't work. True when the tools are usable afterwards."""
-    if ok():
-        return True
-    if os.environ.get("DEVELOPER_DIR") or not os.path.exists(os.path.join(CLT_DIR, "usr", "bin", "clang")):
-        return False
-    os.environ["DEVELOPER_DIR"] = CLT_DIR
-    if ok():
-        say("  Using the Command Line Tools in %s (macOS points to another developer folder)." % CLT_DIR)
-        return True
-    del os.environ["DEVELOPER_DIR"]
-    return False
-
-
-def ensure_xcode_clt(ui):
-    def ok():
-        try:
-            return (subprocess.run(["xcode-select", "-p"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-                    and subprocess.run(["xcrun", "--find", "clang"], stdout=subprocess.DEVNULL,
-                                       stderr=subprocess.DEVNULL).returncode == 0)
-        except OSError:
-            return False
-
-    if ok():
-        return
-    # macOS can point to another developer folder than the installed Command Line Tools: a removed Xcode, or one
-    # whose license hasn't been accepted (issue #219). The tools themselves work, so use them directly then.
-    if use_installed_clt(ok):
-        return
-    if os.path.exists(os.path.join(CLT_DIR, "usr", "bin", "clang")):
-        raise SetupError("Apple's Command Line Tools are installed, but macOS can't use them. Open Terminal and run: "
-                         "sudo xcode-select --switch " + CLT_DIR + "  (or, if you use Xcode: sudo xcodebuild -license "
-                         "accept), then run setup again")
-    if not ui.interactive:
-        raise SetupError("Apple's Command Line Tools are not installed (run: xcode-select --install)")
-    say("  The game code is compiled with Apple's free Command Line Tools, which are not installed yet.")
-    say("  A system dialog opens now: click \"Install\" and accept the license. This takes a few minutes.")
-    subprocess.run(["xcode-select", "--install"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    t0 = time.time()
-    while not ok():
-        if time.time() - t0 > 3 * 3600:
-            raise SetupError("the Command Line Tools installation did not finish; run setup again afterwards")
-        time.sleep(5)
-    use_installed_clt(ok)
-    say("  Command Line Tools installed.")
-
-
 def get_toolchain(name, data_dir, ui):
     tcs = load_toolchains()["toolchains"]
     if name not in tcs:
         raise SetupError("this release needs an unknown toolchain %r (damaged download?)" % name)
     tc = tcs[name]
     kind = tc["kind"]
-    if kind == "xcode-clt":
-        ensure_xcode_clt(ui)
-        return Toolchain(["xcrun", "clang"], ["xcrun", "clang++"], ["xcrun", "ar"], desc="Apple Command Line Tools")
     root = os.path.join(data_dir, "toolchain")
     os.makedirs(root, exist_ok=True)
     tdir = os.path.join(root, tc["dir"])
@@ -979,32 +634,26 @@ def get_toolchain(name, data_dir, ui):
         arc = os.path.join(root, os.path.basename(tc["url"].split("?")[0]))
         download(tc["url"], arc, tc["sha256"], tc.get("size"), "compiler")
         tmp = os.path.join(root, "unpack.tmp")
-        shutil.rmtree(longpath(tmp), ignore_errors=True)
-        os.makedirs(longpath(tmp))
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp)
         say("  Unpacking...")
         if arc.endswith(".zip"):
-            # \\?\ paths: the deepest files of llvm-mingw exceed MAX_PATH below a deep release folder (#144)
             with zipfile.ZipFile(arc) as z:
-                z.extractall(longpath(tmp))
+                z.extractall(tmp)
         elif shutil.which("tar"):
             run_logged(["tar", "-xf", arc, "-C", tmp], what="unpacking the compiler")
         else:
             with tarfile.open(arc) as t:
-                t.extractall(longpath(tmp))
+                t.extractall(tmp)
         src = os.path.join(tmp, tc["dir"])
-        if not os.path.isdir(longpath(src)):
+        if not os.path.isdir(src):
             raise SetupError("unexpected compiler archive layout")
-        shutil.rmtree(longpath(tdir), ignore_errors=True)
-        os.replace(longpath(src), longpath(tdir))
-        shutil.rmtree(longpath(tmp), ignore_errors=True)
+        shutil.rmtree(tdir, ignore_errors=True)
+        os.replace(src, tdir)
+        shutil.rmtree(tmp, ignore_errors=True)
         os.remove(arc)
         with open(marker, "w") as f:
             f.write(tc["sha256"] + "\n")
-    if kind == "llvm-mingw":
-        b = os.path.join(tdir, "bin")
-        triple = tc.get("triple", "x86_64-w64-mingw32")  # aarch64-w64-mingw32: the Windows on ARM64 release
-        return Toolchain([os.path.join(b, triple + "-clang.exe")], [os.path.join(b, triple + "-clang++.exe")],
-                         [os.path.join(b, "llvm-ar.exe")], rsp=True, desc="llvm-mingw " + tc["dir"])
     if kind == "zig":
         z = os.path.join(tdir, "zig")
         env = dict(os.environ)
@@ -1019,9 +668,9 @@ def get_toolchain(name, data_dir, ui):
 
 
 def extractor():
-    p = os.path.join(PKG, "tools", "bin", "wwhd-extract" + EXE_SUFFIX)
+    p = os.path.join(PKG, "tools", "bin", "wwhd-extract")
     if not os.path.isfile(p):
-        raise SetupError("tools/bin/wwhd-extract%s is missing from this release folder (incomplete download?)" % EXE_SUFFIX)
+        raise SetupError("tools/bin/wwhd-extract is missing from this release folder (incomplete download?)")
     return p
 
 
@@ -1219,7 +868,7 @@ def valid_game_folder(path):
 
 def folder_size(path):
     total = 0
-    for dp, _, fns in os.walk(longpath(path)):
+    for dp, _, fns in os.walk(path):
         for fn in fns:
             try:
                 total += os.path.getsize(os.path.join(dp, fn))
@@ -1256,7 +905,7 @@ def game_staging_dir(data_dir):
     short as "game" (issue #144): the game's deepest file names then stay as deep below the data folder
     as in data/game (DEEPEST_DATA_PATH). Releases up to v0.2.12 used game.partial."""
     for old in ("game.partial", "gnew"):
-        shutil.rmtree(longpath(os.path.join(data_dir, old)), ignore_errors=True)
+        shutil.rmtree(os.path.join(data_dir, old), ignore_errors=True)
     return os.path.join(data_dir, "gnew")
 
 
@@ -1274,7 +923,7 @@ def extract_game(image, keys, info, data_dir, title=None):
     try:
         check_game_version(tmp)
     except SetupError:
-        shutil.rmtree(longpath(tmp), ignore_errors=True)  # keeps the game files of an earlier setup
+        shutil.rmtree(tmp, ignore_errors=True)  # keeps the game files of an earlier setup
         raise
     replace_dir(tmp, dst)
 
@@ -1314,7 +963,7 @@ def run_extract(image, keys, out, title=None, only=None):
     err = b"".join(errbuf).decode("utf-8", "replace").strip()
     LOG.write(err)
     if rc != 0:
-        shutil.rmtree(longpath(out), ignore_errors=True)
+        shutil.rmtree(out, ignore_errors=True)
         raise SetupError("extracting the game failed: %s" % err)
     pr.done()
 
@@ -1329,13 +978,12 @@ def copy_game_folder(src, data_dir):
     tmp = game_staging_dir(data_dir)
     pr = Progress("copying")
     done = 0
-    long_src, long_tmp = longpath(src), longpath(tmp)
-    for dp, dns, fns in os.walk(long_src):
-        rel = os.path.relpath(dp, long_src)
-        os.makedirs(os.path.join(long_tmp, rel), exist_ok=True)
+    for dp, dns, fns in os.walk(src):
+        rel = os.path.relpath(dp, src)
+        os.makedirs(os.path.join(tmp, rel), exist_ok=True)
         for fn in fns:
             s = os.path.join(dp, fn)
-            shutil.copyfile(s, os.path.join(long_tmp, rel, fn))
+            shutil.copyfile(s, os.path.join(tmp, rel, fn))
             done += os.path.getsize(s)
             pr.update(done, total or 1, "%s of %s" % (human(done), human(total)))
     pr.done()
@@ -1344,11 +992,11 @@ def copy_game_folder(src, data_dir):
 
 def replace_dir(new, dst):
     old = dst + ".old"
-    shutil.rmtree(longpath(old), ignore_errors=True)
+    shutil.rmtree(old, ignore_errors=True)
     if os.path.exists(dst):
-        os.replace(longpath(dst), longpath(old))
-    os.replace(longpath(new), longpath(dst))
-    shutil.rmtree(longpath(old), ignore_errors=True)
+        os.replace(dst, old)
+    os.replace(new, dst)
+    shutil.rmtree(old, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1430,12 +1078,12 @@ def finish_language_source(tmp, region, title_id, source_name, data_dir):
         with open(path, "rb") as f:
             head = f.read(4)
         if head != b"SARC":
-            shutil.rmtree(longpath(tmp), ignore_errors=True)
+            shutil.rmtree(tmp, ignore_errors=True)
             raise SetupError("%s is not a language pack (damaged or not from the game)" % name)
         packs.append({"file": name, "language": known[name.lower()], "bytes": os.path.getsize(path),
                       "sha256": file_sha256(path)})
     if not packs:
-        shutil.rmtree(longpath(tmp), ignore_errors=True)
+        shutil.rmtree(tmp, ignore_errors=True)
         raise SetupError("no language packs (content/Common/Pack/permanent_2d_%s*.pack) were found in this %s game"
                          % ("Eu" if region == "EU" else "Jp", LANGUAGE_REGION_NAMES[region]))
     for name in ignored:
@@ -1475,7 +1123,7 @@ def remove_language_source(data_dir, region):
     d = os.path.join(language_root(data_dir), region)
     if not os.path.isdir(d):
         raise SetupError("there is no %s language source" % LANGUAGE_REGION_NAMES[region])
-    shutil.rmtree(longpath(d))
+    shutil.rmtree(d)
     return d
 
 
@@ -1503,7 +1151,7 @@ def language_staging_dir(root, region):
     """The empty folder a language source is extracted into first: game-lang/<region>.tmp (short, issue
     #144; releases up to v0.2.12 used <region>.partial)."""
     for name in (region + ".partial", region + ".tmp"):
-        shutil.rmtree(longpath(os.path.join(root, name)), ignore_errors=True)
+        shutil.rmtree(os.path.join(root, name), ignore_errors=True)
     return os.path.join(root, region + ".tmp")
 
 
@@ -1579,25 +1227,11 @@ def language_source_kind(path):
 # build
 
 
-def decomp_hooks_file():
-    """The decomp release (docs/decomp-build.md; tools/release/package.py): its runtime runs the decompiled
-    game functions listed in sdk/decomp_hooks.txt, so the game code is translated with that list
-    (recomp.py --decomp-hooks). None for the regular release."""
-    p = os.path.join(PKG, "sdk", "decomp_hooks.txt")
-    return p if os.path.isfile(p) else None
-
-
 def recompile(game_dir, gen_dir, hooks=False):
-    shutil.rmtree(longpath(gen_dir), ignore_errors=True)
+    shutil.rmtree(gen_dir, ignore_errors=True)
     rpx = os.path.join(game_dir, "code", "cking.rpx")
-    decomp = decomp_hooks_file()
-    if decomp:
-        build = game_builds.identify(rpx)
-        if build is not None and not build.canonical:
-            raise SetupError("this is the decomp build of the port, which works with the USA game only (yours is the %s "
-                             "build); use the regular release" % build.name)
     out = run_logged([sys.executable, os.path.join(PKG, "tools", "recomp", "recomp.py"), rpx, gen_dir] +
-                     (["--mod-hooks"] if hooks else []) + (["--decomp-hooks", decomp] if decomp else []),
+                     (["--mod-hooks"] if hooks else []),
                      env=dict(os.environ, WWHD_RECOMP_MOD_HOOKS="0"), what="translating the game code")
     n = len(glob.glob(os.path.join(glob.escape(gen_dir), "code_*.c")))
     if n == 0:
@@ -1609,21 +1243,8 @@ def default_jobs():
     n = os.cpu_count() or 2
     mem = None
     try:
-        if IS_MAC:
-            mem = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"]))
-        elif IS_LINUX:
-            with open("/proc/meminfo") as f:
-                mem = int(re.search(r"MemTotal:\s+(\d+)", f.read()).group(1)) * 1024
-        elif IS_WIN:
-            import ctypes
-
-            class MS(ctypes.Structure):
-                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
-                            ("ullTotalPhys", ctypes.c_ulonglong), ("a", ctypes.c_ulonglong * 6)]
-            ms = MS()
-            ms.dwLength = ctypes.sizeof(MS)
-            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms))
-            mem = ms.ullTotalPhys
+        with open("/proc/meminfo") as f:
+            mem = int(re.search(r"MemTotal:\s+(\d+)", f.read()).group(1)) * 1024
     except Exception:
         pass
     if mem:
@@ -1710,79 +1331,7 @@ def compile_gamecode(tc, manifest, gen_dir, obj_dir, jobs, cancel=None, progress
     return sorted(objs)
 
 
-# A macOS SDK newer than the Command Line Tools' linker (e.g. a beta SDK installed by a partial update):
-# its .tbd stubs name architectures the linker doesn't know ("unknown architecture arm64e.x1-macos",
-# "tapi error: malformed file"), so every system library fails to link.
-MAC_SDK_MISMATCH = re.compile(r"tapi error: malformed file|\.tbd:\d+:\d+: error: unknown architecture")
-
-
-def mac_sdk_version(path):
-    m = re.search(r"MacOSX(\d+)(?:\.(\d+))?\.sdk$", os.path.basename(os.path.normpath(path)))
-    return (int(m.group(1)), int(m.group(2) or 0)) if m else None
-
-
-def mac_sdks():
-    """The installed macOS SDKs (Command Line Tools and Xcode), newest first, as (version, real path)."""
-    found = {}
-    for pattern in ("/Library/Developer/CommandLineTools/SDKs/MacOSX*.sdk",
-                    "/Applications/Xcode*.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX*.sdk"):
-        for path in glob.glob(pattern):
-            real = os.path.realpath(path)
-            version = mac_sdk_version(real) or mac_sdk_version(path)
-            if version and os.path.isdir(real):
-                found.setdefault(real, version)
-    return sorted(((v, p) for p, v in found.items()), reverse=True)
-
-
-def mac_current_sdk():
-    try:
-        out = subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL).stdout.decode("utf-8", "replace").strip()
-    except OSError:
-        return None
-    return os.path.realpath(out) if out else None
-
-
-def mac_fallback_sdks(current, sdks, minimum=(14, 0)):
-    """SDKs to retry the link with when `current` doesn't match the linker: older ones first by version
-    (newest of them first), never below the game's deployment target."""
-    # the current SDK's real path can be unversioned (Xcode's MacOSX.sdk): take its version from the list,
-    # where the versioned name pointing at it was found
-    cur = next((v for v, p in sdks if p == current), None) or (mac_sdk_version(current) if current else None)
-    return [p for v, p in sdks if p != current and v >= minimum and (cur is None or v < cur)]
-
-
-def link_with_sdk_fallback(cmd, env):
-    """Links; on macOS, a linker that rejects the SDK's library stubs is retried with an older installed SDK."""
-    try:
-        run_logged(cmd, env=env, what="linking the game")
-        return
-    except SetupError as e:
-        if not (IS_MAC and MAC_SDK_MISMATCH.search(str(e))) or (env or os.environ).get("SDKROOT"):
-            raise
-        failed = e
-    current = mac_current_sdk()
-    say("  The macOS SDK (%s) is newer than the linker of the Command Line Tools; trying an older installed SDK."
-        % os.path.basename(current or "?"))
-    for sdk in mac_fallback_sdks(current, mac_sdks()):
-        say("  Linking with %s" % os.path.basename(sdk))
-        try:
-            run_logged(cmd, env=dict(env or os.environ, SDKROOT=sdk), what="linking the game")
-            say("  Linked with %s. Updating the Command Line Tools (Software Update) fixes the mismatch for good."
-                % os.path.basename(sdk))
-            return
-        except SetupError as e:
-            if not MAC_SDK_MISMATCH.search(str(e)):
-                raise
-    raise SetupError("linking the game failed: the installed macOS SDK (%s) doesn't match the linker of the "
-                     "Command Line Tools, and no older SDK works. Update the Command Line Tools (System Settings "
-                     "> General > Software Update, or run: xcode-select --install), then run setup again.\n\n%s"
-                     % (os.path.basename(current or "?"), failed))
-
-
-def link_game(tc, manifest, objs, work, out_exe, recipe=None, glue=()):
-    """recipe: another link line than manifest["link"] (the decomp version: decomp_setup.py), whose
-    {decomp_glue} stands for the objects `glue`"""
+def link_game(tc, manifest, objs, work, out_exe):
     lib = os.path.join(work, "libgamecode.a")
     if os.path.exists(lib):
         os.remove(lib)
@@ -1794,15 +1343,8 @@ def link_game(tc, manifest, objs, work, out_exe, recipe=None, glue=()):
     else:
         run_logged(tc.ar + ["rcs", lib] + objs, env=tc.env, what="archiving the game code")
     m = {"sdk": fwd(os.path.join(PKG, "sdk")), "gamecode": fwd(lib), "out": fwd(out_exe)}
-    args = []
-    for a in (recipe or manifest["link"]):
-        args += [fwd(g) for g in glue] if a == "{decomp_glue}" else [sub(a, m)]
-    if IS_LINUX:
-        args += ["-Wl,-rpath,$ORIGIN,--strip-debug"]
-    elif IS_MAC:
-        # the runtime libraries the release installs next to the game (manifest runtime_files: the Vulkan
-        # loader and MoltenVK) are found there, never in Homebrew or elsewhere on the Mac
-        args += ["-Wl,-rpath,@executable_path"]
+    args = [sub(a, m) for a in manifest["link"]]
+    args += ["-Wl,-rpath,$ORIGIN,--strip-debug"]
     if tc.rsp:
         rsp = os.path.join(work, "link.rsp")
         with open(rsp, "w", encoding="utf-8") as f:
@@ -1810,67 +1352,13 @@ def link_game(tc, manifest, objs, work, out_exe, recipe=None, glue=()):
         cmd = tc.cxx + ["@" + fwd(rsp)]
     else:
         cmd = tc.cxx + args
-    link_with_sdk_fallback(cmd, tc.env)
+    run_logged(cmd, env=tc.env, what="linking the game")
     if not os.path.isfile(out_exe):
         raise SetupError("the linker produced no executable")
 
 
 # ---------------------------------------------------------------------------------------------
 # launchers
-
-
-def mac_icns(png):
-    """An .icns holding one PNG image (128x128 'ic07'; macOS scales it for larger sizes)."""
-    entry = b"ic07" + struct.pack(">I", 8 + len(png)) + png
-    return b"icns" + struct.pack(">I", 8 + len(entry)) + entry
-
-
-def mac_app(app_path, exe_src, data_dir, version, runtime_files=()):
-    """~/Applications/Wind Waker HD.app: the game binary plus a launcher that points it at the data folder.
-    runtime_files (next to exe_src) go next to the binary as well: its rpath is @executable_path."""
-    tmp = app_path + ".tmp"
-    shutil.rmtree(longpath(tmp), ignore_errors=True)
-    macos = os.path.join(tmp, "Contents", "MacOS")
-    os.makedirs(macos)
-    shutil.copy2(exe_src, os.path.join(macos, "wwhd"))
-    for rf in runtime_files:
-        shutil.copy2(os.path.join(os.path.dirname(exe_src), rf), os.path.join(macos, rf))
-    launcher = os.path.join(macos, "launch")
-    with open(launcher, "w") as f:
-        f.write('#!/bin/sh\n# written by the Wind Waker HD setup\ncd "%s" || exit 1\nexec "$(dirname "$0")/wwhd" '
-                '--game game --save save "$@"\n' % data_dir.replace('"', '\\"'))
-    os.chmod(launcher, 0o755)
-    plist = """<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleName</key><string>%s</string>
-  <key>CFBundleDisplayName</key><string>%s</string>
-  <key>CFBundleIdentifier</key><string>io.github.zeldawwhdrecomp.wwhd</string>
-  <key>CFBundleExecutable</key><string>launch</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>%s</string>
-  <key>CFBundleVersion</key><string>%s</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>Only when you turn on a code mod's singing option: the sound is analysed for its pitch while you play and never stored or sent.</string>
-  <key>LSApplicationCategoryType</key><string>public.app-category.games</string>%s
-</dict></plist>
-"""
-    # the game's own icon (made here from the player's game files; the release ships none)
-    png = game_icon_png(data_dir)
-    icon_key = ""
-    if png:
-        resources = os.path.join(tmp, "Contents", "Resources")
-        os.makedirs(resources)
-        with open(os.path.join(resources, "AppIcon.icns"), "wb") as f:
-            f.write(mac_icns(png))
-        icon_key = "\n  <key>CFBundleIconFile</key><string>AppIcon</string>"
-    plist = plist % (APP_NAME, APP_NAME, version.lstrip("v"), version.lstrip("v"), icon_key)
-    with open(os.path.join(tmp, "Contents", "Info.plist"), "w") as f:
-        f.write(plist)
-    subprocess.run(["codesign", "--force", "--deep", "-s", "-", tmp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    os.makedirs(os.path.dirname(app_path), exist_ok=True)
-    replace_dir(tmp, app_path)
 
 
 # guest-sdk.json (runtime/src/mods/guest_build.h): format 2 adds paths relative to its folder (portable
@@ -1881,7 +1369,7 @@ GUEST_RELEASE_MARKER = "$RELEASE/"
 def path_inside(root, path):
     try:
         return os.path.commonpath([os.path.abspath(root), os.path.abspath(path)]) == os.path.abspath(root)
-    except ValueError:  # another Windows drive
+    except ValueError:
         return False
 
 
@@ -1962,19 +1450,14 @@ def game_icon_png(data_dir):
             + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b""))
 
 
-def write_game_icon(data_dir, ico):
-    """wwhd.ico (a PNG-compressed icon) or wwhd.png in the data folder, from the game's own icon."""
+def write_game_icon(data_dir):
+    """wwhd.png in the data folder, from the game's own icon."""
     png = game_icon_png(data_dir)
     if not png:
         return None
-    path = os.path.join(data_dir, "wwhd.ico" if ico else "wwhd.png")
+    path = os.path.join(data_dir, "wwhd.png")
     with open(path, "wb") as f:
-        if ico:
-            w, h = struct.unpack(">II", png[16:24])
-            f.write(struct.pack("<HHH", 0, 1, 1)
-                    + struct.pack("<BBBBHHII", w % 256, h % 256, 0, 0, 1, 32, len(png), 22) + png)
-        else:
-            f.write(png)
+        f.write(png)
     return path
 
 
@@ -1989,24 +1472,13 @@ def linux_launchers(data_dir, exe):
     with open(os.path.join(apps, "wwhd.desktop"), "w") as f:
         f.write("[Desktop Entry]\nType=Application\nName=%s\nComment=The Wind Waker HD, native PC port\n"
                 "Exec=\"%s\"\nPath=%s\nTerminal=false\nCategories=Game;\n" % (APP_NAME, play, data_dir))
-        icon = write_game_icon(data_dir, ico=False)
+        icon = write_game_icon(data_dir)
         if icon:
             f.write("Icon=%s\n" % icon)
     return play
 
 
-def windows_shortcuts(data_dir, exe):
-    """Start menu and Desktop shortcuts to the built game (a failure is logged, not fatal)."""
-    icon = write_game_icon(data_dir, ico=True)
-    for csidl in (0x02, 0x10):  # the Start menu's Programs, the Desktop
-        try:
-            win_shortcut(os.path.join(win_known_folder(csidl), APP_NAME + ".lnk"), exe, "--game game --save save",
-                         data_dir, icon or "")
-        except (OSError, AttributeError, ValueError) as e:
-            LOG.write("shortcut not created (folder 0x%x): %s" % (csidl, e))
-
-
-# Game options (issue #266): the launcher (Wind Waker HD.exe, Wind Waker HD.app, wind-waker-hd) and setup pass
+# Game options (issue #266): the launcher (wind-waker-hd) and setup pass
 # them on to the game; setup's own argparse never sees them. The same rule is in tools/installer/gui/game_args.h.
 GAME_FLAGS = ("--editor", "--trace", "--warm-shaders")
 GAME_VALUE_OPTIONS = ("--renderer",)  # --renderer NAME or --renderer=NAME
@@ -2038,64 +1510,34 @@ def with_options(game_args):
     return " with " + " ".join(game_args) if game_args else ""
 
 
-def launch(state, data_dir, decomp=None, game_args=None):
-    """decomp: start the decomp version (docs/decomp-build.md); None: as chosen in setup (start_decomp).
-    game_args: options for the game (None: this run's GAME_ARGS)"""
+def launch(state, data_dir, game_args=None):
+    """game_args: options for the game (None: this run's GAME_ARGS)"""
     game_args = list(GAME_ARGS if game_args is None else game_args)
     say("")
-    if decomp is None:
-        decomp = bool(state.get("start_decomp"))
     exe = state["exe"]
-    if decomp and state.get("decomp_exe") and os.path.isfile(state["decomp_exe"]):
-        exe = state["decomp_exe"]
-        say("Starting the decomp version of the game%s..." % with_options(game_args))
-    else:
-        say("Starting the game%s..." % with_options(game_args))
-        if IS_MAC and state.get("app") and os.path.isdir(state["app"]):
-            # the app's launcher passes its arguments on ("$@", mac_app)
-            subprocess.Popen(["open", state["app"]] + (["--args"] + game_args if game_args else []))
-            return
+    say("Starting the game%s..." % with_options(game_args))
     args = [exe, "--game", state.get("game_dir") or os.path.join(data_dir, "game"), "--save", os.path.join(data_dir, "save")]
     args += game_args
-    if IS_WIN:
-        subprocess.Popen(args, cwd=data_dir, creationflags=0x00000008 | 0x00000200)  # DETACHED_PROCESS | NEW_GROUP
-    else:
-        subprocess.Popen(args, cwd=data_dir, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.Popen(args, cwd=data_dir, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 # ---------------------------------------------------------------------------------------------
 # portable release: the launcher, an optional shortcut, the compiler download
 
 
-LAUNCHER = {"darwin": "Wind Waker HD.app", "win32": "Wind Waker HD.exe"}.get(sys.platform, "wind-waker-hd")
+LAUNCHER = "wind-waker-hd"
 
 
 def create_shortcut():
     """Optional (portable release): a shortcut to the release folder's launcher. Returns its path."""
     target = os.path.join(PKG, LAUNCHER)
-    if IS_MAC:
-        apps = os.path.expanduser("~/Applications")
-        os.makedirs(apps, exist_ok=True)
-        link = os.path.join(apps, APP_NAME + ".app")
-        if os.path.islink(link):
-            os.remove(link)
-        if os.path.exists(link):
-            raise SetupError("%s already exists" % link)
-        os.symlink(target, link)
-    elif IS_LINUX:
-        apps = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "applications")
-        os.makedirs(apps, exist_ok=True)
-        link = os.path.join(apps, "wwhd.desktop")
-        with open(link, "w") as f:
-            f.write("[Desktop Entry]\nType=Application\nName=%s\nExec=\"%s\"\nPath=%s\nTerminal=false\nCategories=Game;\n"
-                    "Actions=setup;\n\n[Desktop Action setup]\nName=Setup (repair, update, change game)\n"
-                    "Exec=\"%s\" --setup\n" % (APP_NAME, target, PKG, target))
-    else:
-        link = os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs", APP_NAME + ".lnk")
-        try:
-            win_shortcut(link, target, workdir=PKG)
-        except (OSError, AttributeError, ValueError) as e:
-            LOG.write("shortcut not created: %s" % e)
+    apps = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "applications")
+    os.makedirs(apps, exist_ok=True)
+    link = os.path.join(apps, "wwhd.desktop")
+    with open(link, "w") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=%s\nExec=\"%s\"\nPath=%s\nTerminal=false\nCategories=Game;\n"
+                "Actions=setup;\n\n[Desktop Action setup]\nName=Setup (repair, update, change game)\n"
+                "Exec=\"%s\" --setup\n" % (APP_NAME, target, PKG, target))
     say("  Shortcut: %s" % link)
     return link
 
@@ -2108,7 +1550,7 @@ def remove_toolchain(data_dir):
     """Deletes the downloaded compiler (repair and guest mod builds need setup to restore it)."""
     d = toolchain_dir(data_dir)
     n = folder_size(d) if os.path.isdir(d) else 0
-    shutil.rmtree(longpath(d), ignore_errors=True)
+    shutil.rmtree(d, ignore_errors=True)
     say("  Removed the downloaded compiler (%s)" % human(n))
     return n
 
@@ -2134,7 +1576,7 @@ def import_save(kind, path, data_dir, replace=False):
     if have_save(data_dir) and not replace:
         raise SetupError("a save already exists in %s" % user)
     tmp = os.path.join(data_dir, "save-import.tmp")
-    shutil.rmtree(longpath(tmp), ignore_errors=True)
+    shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
     try:
         if kind == "gc":
@@ -2154,11 +1596,11 @@ def import_save(kind, path, data_dir, replace=False):
         backup = None
         if os.path.isdir(user) and os.listdir(user):
             backup = user + ".backup-" + time.strftime("%Y%m%d-%H%M%S")
-            os.replace(longpath(user), longpath(backup))
+            os.replace(user, backup)
         os.makedirs(os.path.dirname(user), exist_ok=True)
-        os.replace(longpath(tmp), longpath(user))
+        os.replace(tmp, user)
     finally:
-        shutil.rmtree(longpath(tmp), ignore_errors=True)
+        shutil.rmtree(tmp, ignore_errors=True)
     n = len([f for f in os.listdir(user) if f.endswith(".sav")])
     msg = "Copied %d save file%s to %s" % (n, "" if n == 1 else "s", user)
     if kind == "gc":
@@ -2183,11 +1625,6 @@ def legacy_appimage_data_notice(image=None):
 
 def legacy_config_dirs():
     """Settings folders the game used before portable releases (and still uses in source builds)."""
-    if IS_MAC:
-        return [os.path.expanduser("~/Library/Application Support/WWHD"),
-                os.path.expanduser("~/Library/Application Support/wwhd")]
-    if IS_WIN:
-        return [os.path.join(os.environ.get("APPDATA", ""), "WWHD")]
     return [os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "wwhd")]
 
 
@@ -2212,8 +1649,6 @@ def import_sources(path=None):
             if name not in seen and os.path.exists(src):
                 seen.add(name)
                 items.append((src, name))
-    if not path and IS_MAC and "shaders.bin" not in seen and os.path.isfile(os.path.expanduser("~/Library/Caches/wwhd/shaders.bin")):
-        items.append((os.path.expanduser("~/Library/Caches/wwhd/shaders.bin"), "shaders.bin"))
     has_save = os.path.isfile(os.path.join(save, "cking.sav"))
     return (save if has_save else None), items
 
@@ -2288,19 +1723,12 @@ def load_manifest():
         raise SetupError("sdk/manifest.json is missing: run setup from the unpacked release folder")
     with open(p) as f:
         m = json.load(f)
-    plat = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
-    if not m["platform"].startswith(plat):
+    if not m["platform"].startswith("linux"):
         raise SetupError("this release is for %s; download the one for your system" % m["platform"])
     arch = m["platform"].split("-", 1)[1] if "-" in m["platform"] else ""
-    if IS_LINUX and arch and normalize_arch(arch) != host_arch():
+    if arch and normalize_arch(arch) != host_arch():
         raise SetupError("this release is for %s, but this computer is %s: download the %s release instead"
                          % (m["platform"], host_arch(), "linux-" + host_arch()))
-    # Windows: the x86-64 release also runs on ARM64 (emulated); the ARM64 one runs only there
-    if plat == "windows" and arch and normalize_arch(arch) == "aarch64" and host_arch() != "aarch64":
-        raise SetupError("this release is for Windows on ARM64, but this computer is %s: download the "
-                         "windows-x86_64 release instead" % host_arch())
-    if (m.get("variant") == "decomp") != bool(decomp_hooks_file()):
-        raise SetupError("sdk/manifest.json and sdk/decomp_hooks.txt do not match (decomp build): unpack the release again")
     return m
 
 
@@ -2330,7 +1758,7 @@ def rel_to_data(path, data_dir):
         return path
     try:
         rel = os.path.relpath(path, data_dir)
-    except ValueError:  # another drive (Windows)
+    except ValueError:
         return path
     return path if rel.startswith("..") else rel.replace(os.sep, "/")
 
@@ -2341,7 +1769,7 @@ def abs_from_data(path, data_dir):
 
 def resolved_state(state, data_dir):
     st = dict(state)
-    for k in ("exe", "game_dir", "decomp_exe"):
+    for k in ("exe", "game_dir"):
         if st.get(k):
             st[k] = abs_from_data(st[k], data_dir)
     return st
@@ -2349,7 +1777,7 @@ def resolved_state(state, data_dir):
 
 def write_state(data_dir, state):
     st = dict(state)
-    for k in ("exe", "game_dir", "data_dir", "decomp_exe"):
+    for k in ("exe", "game_dir", "data_dir"):
         if st.get(k):
             st[k] = rel_to_data(st[k], data_dir)
     if PORTABLE:
@@ -2366,15 +1794,10 @@ class Ctx:
         self.manifest = load_manifest()
         self.version = self.manifest["version"]
         self.data_dir = os.path.abspath(args.data_dir or default_data_dir())
-        self.app_dir = os.path.abspath(args.app_dir or os.path.expanduser("~/Applications"))
         self.exe_dir = os.path.join(self.data_dir, "bin")
         self.exe = os.path.join(self.exe_dir, self.manifest["exe"])
         os.makedirs(self.data_dir, exist_ok=True)
         LOG.open(os.path.join(self.data_dir, "setup.log"))
-        problem = path_length_problem(self.data_dir, PKG)
-        if problem:  # before anything is downloaded or built (issue #144)
-            LOG.write("data folder %s: %s" % (self.data_dir, problem))
-            raise SetupError(problem)
         self.game_dir = self.state().get("game_dir") or os.path.join(self.data_dir, "game")
 
     def state(self):
@@ -2396,36 +1819,22 @@ STEP_TITLES = {
     "compile": "Compiling the game code (the longest step: several minutes)",
     "app": "Building the game",
     "shaders": "Preparing shaders",
-    "decomp": "Building the decomp version (experimental)",
 }
 
 
-def plan_steps(kind, decomp=False):
+def plan_steps(kind):
     result = {"image": ["keys", "compiler", "extract", "translate", "compile", "app"],
             "archive": ["archive", "compiler", "extract", "translate", "compile", "app"],
             "folder": ["folder", "compiler"] + ([] if PORTABLE else ["copy"]) + ["translate", "compile", "app"],
             "installed": ["compiler", "translate", "compile", "app"],
             "gen": ["compiler", "compile", "app"]}[kind]
-    return result + ([] if kind == "gen" else ["shaders"]) + (["decomp"] if decomp else [])
-
-
-def decomp_offered(manifest):
-    return decomp_setup.offered(manifest, IS_MAC)
-
-
-def decomp_wanted(ctx):
-    """The decomp version (decomp_setup.py): --decomp / --no-decomp (or the setup window's choice), else
-    what the last setup did. Never where it is not offered."""
-    if not decomp_offered(ctx.manifest):
-        return False
-    choice = getattr(ctx.args, "decomp", None)
-    return bool(ctx.state().get("decomp", False) if choice is None else choice)
+    return result + ([] if kind == "gen" else ["shaders"])
 
 
 MODEL_SWEEP_TEXT = (
     "Experimental: after the shaders, start the game hidden, draw every model, room and placed actor once and "
     "visit every stage, so their pipelines are ready before they first appear (fewer hitches in play). About 20 "
-    "minutes on a Mac.")
+    "minutes.")
 
 
 def model_sweep_wanted(ctx, ui=None):
@@ -2469,22 +1878,13 @@ def setup_code_mods(ctx, ui=None):
 
 
 def write_code_mods_setting(data_dir, hooks):
-    """Use the same stores and overrides as the AppKit and SDL hosts."""
-    import plistlib
+    """Use the same store and override as the SDL host."""
     portable = Path(data_dir, "user")
-    if IS_MAC:
-        default = portable / "display.plist" if PORTABLE else Path(os.path.expanduser(
-            "~/Library/Application Support/wwhd/display.plist"))
-        path = Path(os.environ.get("WWHD_DISPLAY_SETTINGS", str(default)))
-        values = plistlib.loads(path.read_bytes()) if path.exists() else {}
-        values["code-mods"] = "1" if hooks else "0"
-        payload = plistlib.dumps(values)
-    else:
-        default = (portable if PORTABLE else Path(legacy_config_dirs()[0])) / "settings.ini"
-        path = Path(os.environ.get("WWHD_SETTINGS", str(default)))
-        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-        lines = [line for line in lines if not line.startswith("code-mods=")]
-        payload = ("\n".join(lines + ["code-mods=" + ("1" if hooks else "0")]) + "\n").encode()
+    default = (portable if PORTABLE else Path(legacy_config_dirs()[0])) / "settings.ini"
+    path = Path(os.environ.get("WWHD_SETTINGS", str(default)))
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    lines = [line for line in lines if not line.startswith("code-mods=")]
+    payload = ("\n".join(lines + ["code-mods=" + ("1" if hooks else "0")]) + "\n").encode()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(payload)
@@ -2539,9 +1939,7 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
     args.code_mods = "1" if setup_code_mods(ctx, ui) else "0"
     kind = source[0]
     want_models = kind != "gen" and model_sweep_wanted(ctx, ui)
-    want_decomp = kind != "gen" and decomp_wanted(ctx)
-    old_state = ctx.state()
-    steps = plan_steps(kind, want_decomp)
+    steps = plan_steps(kind)
     total = len(steps)
     counter = iter(range(1, total + 1))
 
@@ -2614,7 +2012,7 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
     keys = None
 
     work = os.path.join(data_dir, "work")
-    shutil.rmtree(longpath(work), ignore_errors=True)
+    shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
     if free_space(data_dir) < (2 << 30):
         raise SetupError("not enough free disk space in %s for building (2 GB needed)" % data_dir)
@@ -2637,10 +2035,10 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
     say("  Linking...")
     exe, exe_dir = ctx.exe, ctx.exe_dir
     os.makedirs(exe_dir, exist_ok=True)
-    new_exe = exe + ".new" + EXE_SUFFIX
+    new_exe = exe + ".new"
     link_game(tc, manifest, objs, work, new_exe)
     for rf in manifest.get("runtime_files", []):
-        # the data only (copy2 would also copy a downloaded file's "mark of the web" on Windows)
+        # the data only
         shutil.copyfile(os.path.join(PKG, "sdk", "runtime", rf), os.path.join(exe_dir, rf))
         shutil.copymode(os.path.join(PKG, "sdk", "runtime", rf), os.path.join(exe_dir, rf))
     os.replace(new_exe, exe)
@@ -2651,8 +2049,6 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
              "installed": time.strftime("%Y-%m-%d %H:%M:%S"), "toolchain": manifest["toolchain"],
              "placeholder_code": kind == "gen",
              "code_mods": code_mods.hooks_option(getattr(args, "code_mods", None))}
-    if manifest.get("variant"):
-        state["variant"] = manifest["variant"]  # "decomp": the decomp build (docs/decomp-build.md)
     if os.environ.get("APPIMAGE"):
         # an AppImage (issue #55): its mount is read-only, so nothing is written beside it and
         # portable.txt is not created. Record which image this was installed from: install.json is
@@ -2667,23 +2063,8 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
         if args.shortcuts and kind != "gen":
             state["shortcut"] = create_shortcut()
     elif not args.no_shortcuts and kind != "gen":
-        if IS_MAC:
-            app = os.path.join(ctx.app_dir, APP_NAME + ".app")
-            mac_app(app, exe, data_dir, ctx.version, manifest.get("runtime_files", []))
-            os.remove(exe)  # the app holds the game binary (and its runtime files)
-            for rf in manifest.get("runtime_files", []):
-                os.remove(os.path.join(exe_dir, rf))
-            if not os.listdir(exe_dir):
-                os.rmdir(exe_dir)
-            state["app"] = app
-            state["exe"] = os.path.join(app, "Contents", "MacOS", "wwhd")
-            say("  App: %s" % app)
-        elif IS_LINUX:
-            state["launcher"] = linux_launchers(data_dir, exe)
-            say("  Launcher: %s (also in your applications menu)" % state["launcher"])
-        else:
-            windows_shortcuts(data_dir, exe)
-            say("  Shortcuts: Start menu and desktop (\"%s\")" % APP_NAME)
+        state["launcher"] = linux_launchers(data_dir, exe)
+        say("  Launcher: %s (also in your applications menu)" % state["launcher"])
     if kind != "gen":
         try:
             code_mods.remember_installed(sys.modules[__name__], ctx, tc, state["code_mods"], state["exe"], gen_dir, objs)
@@ -2709,9 +2090,8 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
         state["shader_prebuild"] = prepare_shaders_nonfatal(
             ctx.game_dir, shader_template, state["exe"],
             shader_root, PKG,
-            renderer="metal" if IS_MAC else "vulkan", progress=shader_progress_callback(shader_progress), log=LOG.write,
-            # macOS: the player chooses Metal or Vulkan (MoltenVK) in Graphics > Renderer: prepare both
-            renderers=["metal", "vulkan"] if IS_MAC else ["vulkan"],
+            renderer="vulkan", progress=shader_progress_callback(shader_progress), log=LOG.write,
+            renderers=["vulkan"],
             # "Preparing shaders: models (experimental)" (model_sweep.py): opt-in, off by default everywhere
             models=want_models,
             skip=bool(getattr(args, "skip_shader_prebuild", False)),
@@ -2721,40 +2101,13 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
         prepared = state["shader_prebuild"]
         states = prepared.get("renderers") or {}
         ready = [name.capitalize() for name, value in sorted(states.items()) if value == "ready"]
-        # macOS: "ready (Metal, Vulkan)", or "ready (Metal)" when MoltenVK is unavailable
         shader_progress.done(prepared["status"] + (" (%s)" % ", ".join(ready) if len(states) > 1 and ready else ""))
     if not args.keep_work:
-        shutil.rmtree(longpath(work), ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
     if kind != "gen":
         os.makedirs(os.path.join(data_dir, "save"), exist_ok=True)
     write_guest_build_config(data_dir, tc)
-    if decomp_offered(manifest) and kind != "gen":
-        state["decomp"] = want_decomp  # remembered: a repair or update builds it again
-        state["start_decomp"] = bool(old_state.get("start_decomp")) and want_decomp
-    write_state(data_dir, state)  # the normal game is ready, whatever happens to the decomp version
-    if want_decomp:
-        begin("decomp")
-        try:
-            exe, rev, nunits = decomp_setup.build(sys.modules[__name__], ctx, tc, jobs)
-            state.update(decomp_exe=exe, decomp_revision=rev)
-            state.pop("decomp_error", None)
-        except SetupError as e:
-            # the normal game stays as it is: the decomp version is optional
-            say("")
-            say("  The decomp version could not be built (the normal game is ready and unaffected): %s" % e)
-            LOG.write("decomp version failed: %s" % e)
-            state["decomp_error"] = str(e).splitlines()[0][:300]
-            state.pop("decomp_exe", None)
-            stale = decomp_setup.exe_path(data_dir, PORTABLE)  # an earlier release's decomp version
-            if os.path.isfile(stale):
-                os.remove(stale)
-            state["start_decomp"] = False
-        write_state(data_dir, state)
-    elif decomp_offered(manifest) and old_state.get("decomp_exe"):
-        # switched off: the decomp version this setup built earlier goes
-        old = old_state["decomp_exe"]
-        if os.path.isfile(old) and old != state.get("exe"):
-            os.remove(old)
+    write_state(data_dir, state)
     if kind != "gen" and state.get("code_mods") and state.get("exe"):
         install_story_notebook(state, data_dir)
     return state
@@ -2811,24 +2164,16 @@ def main():
     ap.add_argument("--game-dir", help="an already extracted game folder (code/, content/, meta/) instead of an image")
     ap.add_argument("--gen-dir", help="use this generated code instead of recompiling (build checks)")
     ap.add_argument("--data-dir", help="where the game is installed (default: %s)" % default_data_dir())
-    ap.add_argument("--app-dir", help="macOS: where the app goes (default: ~/Applications)")
     ap.add_argument("--code-mods", choices=("0", "1"), help="build PowerPC mod support (new installs default off; skips the question; overrides WWHD_CODE_MODS)")
     ap.add_argument("--rebuild-code-mods", action="store_true", help="stage a cached game-code variant for the next restart")
     ap.add_argument("--code-mods-status", help="atomic rebuild progress/result JSON")
     ap.add_argument("--code-mods-cancel", help="cancel rebuild when this file exists")
-    ap.add_argument("--decomp", dest="decomp", action="store_const", const=True, default=None,
-                    help="development builds, macOS: also build the decomp version of the game (experimental; "
-                         "docs/decomp-build.md); remembered for repairs and updates")
-    ap.add_argument("--no-decomp", dest="decomp", action="store_const", const=False,
-                    help="do not build the decomp version (any more)")
-    ap.add_argument("--start-decomp", choices=("0", "1"),
-                    help="start the decomp version instead of the normal game from now on (1) or not (0)")
     ap.add_argument("--repair-guest-python", action="store_true", help="upgrade local mod setup Python without rebuilding game code")
     ap.add_argument("--shader-template", help="local shader template (or WWHD_SHADER_TEMPLATE); optional")
     ap.add_argument("--skip-shader-prebuild", action="store_true", help="skip optional shader preparation; compile during play")
     ap.add_argument("--model-sweep", dest="model_sweep", action="store_const", const=True, default=None,
                     help="experimental: also prepare the shaders of every model (Preparing shaders: models; about "
-                         "20 minutes on a Mac); remembered for repairs (WWHD_SETUP_MODEL_SWEEP=1/0 overrides)")
+                         "20 minutes); remembered for repairs (WWHD_SETUP_MODEL_SWEEP=1/0 overrides)")
     ap.add_argument("--no-model-sweep", dest="model_sweep", action="store_const", const=False,
                     help="do not prepare model shaders (the default)")
     ap.add_argument("--shader-prebuild-cancel", help="skip shader preparation when this file exists")
@@ -2874,11 +2219,6 @@ def main():
     except KeyboardInterrupt:
         say("\nSetup cancelled. Run it again to continue; nothing that was finished is lost.")
         rc = 130
-    if interactive and (IS_WIN or IS_MAC):
-        try:
-            input("\nPress Enter to close this window.")
-        except (EOFError, KeyboardInterrupt):
-            pass
     return rc
 
 
@@ -2904,20 +2244,6 @@ def run(args, ui):
     say("Install folder: %s" % data_dir)
     state = ctx.state()
     installed = ctx.installed()
-    if getattr(args, "decomp", None) and not decomp_offered(ctx.manifest):
-        raise SetupError("the decomp version is offered on macOS in development builds only (docs/decomp-build.md)")
-    if getattr(args, "start_decomp", None) is not None:
-        on = args.start_decomp == "1"
-        if on and not (state.get("decomp_exe") and os.path.isfile(state["decomp_exe"])):
-            raise SetupError("the decomp version is not built: run setup with --decomp first")
-        state["start_decomp"] = on
-        write_state(ctx.data_dir, state)
-        say("From now on the game starts %s." % ("the decomp version" if on else "the normal version"))
-        if args.decomp is None:
-            return 0
-    # --decomp / --no-decomp on an installed game: a repair that builds (or drops) the decomp version
-    decomp_change = (installed and getattr(args, "decomp", None) is not None
-                     and bool(args.decomp) != bool(state.get("decomp_exe")))
     if args.remove_language_source:
         say("Removed %s" % remove_language_source(data_dir, args.remove_language_source))
         return 0
@@ -2934,7 +2260,7 @@ def run(args, ui):
         source = ("image", os.path.abspath(args.image))
     elif args.game_dir:
         source = ("folder", os.path.abspath(args.game_dir))
-    elif args.repair or decomp_change:
+    elif args.repair:
         if not valid_game_folder(game_dir):
             raise SetupError("no installed game files to repair from; run setup with your disc image")
         source = ("installed", game_dir)
@@ -3005,8 +2331,7 @@ def run(args, ui):
         maybe_import_save(ui, data_dir)
         write_code_mods_setting(data_dir, state["code_mods"])
     if PORTABLE and ui.interactive and source[0] != "gen":
-        if not args.shortcuts and ui.yesno("Add a shortcut to %s?" % {"darwin": "your Applications folder", "win32": "the Start menu"}
-                                           .get(sys.platform, "your applications menu"), False):
+        if not args.shortcuts and ui.yesno("Add a shortcut to your applications menu?", False):
             state["shortcut"] = create_shortcut()
             write_state(data_dir, state)
         tdir = toolchain_dir(data_dir)
@@ -3028,7 +2353,7 @@ def run(args, ui):
 #
 # The graphical installer (tools/installer/gui) runs this script as a child process and talks to it
 # in JSON lines. Events (stdout) all carry "event"; replies to a request also carry its "id".
-#   hello      {version, platform, data_dir, app_dir, log, installed: {...}|null, game_files: bool,
+#   hello      {version, platform, data_dir, log, installed: {...}|null, game_files: bool,
 #               save_exists: bool, toolchain}
 #   log        {text}                       progress  {label, done, total, detail}
 #   step       {n, total, title, id}        (ids: keys archive folder compiler extract copy translate compile app)
@@ -3045,9 +2370,7 @@ def run(args, ui):
 #   add_language_source {path, disc_key_file?, disc_key_hex?, common_key_file?, common_key_hex?}
 #                                        -> sources (the added ones); experimental (docs/language-packs.md)
 #   remove_language_source {region}      -> removed (the folder)
-#   launch       {}                      -> starts the installed game (the decomp version when start_decomp)
-#   start_decomp {on}                    -> start the decomp version from now on (development builds, macOS;
-#                                           install {decomp: true} builds it; hello: decomp_offered, decomp)
+#   launch       {}                      -> starts the installed game
 #   quit         {}
 # Keys never leave this process: they are not logged, not echoed, not written to disk.
 
@@ -3160,7 +2483,7 @@ def gui_main(args):
     try:
         ctx = Ctx(args)
     except SetupError as e:
-        GUI.emit({"event": "fatal", "message": plain_text(e)})
+        GUI.emit({"event": "fatal", "message": str(e)})
         return 1
     session = {"keys": None, "info": None, "image": None}
 
@@ -3168,7 +2491,7 @@ def gui_main(args):
         st = ctx.state()
         legacy_save, legacy_items = import_sources() if PORTABLE else (None, [])
         GUI.emit({"event": "hello", "version": ctx.version, "platform": ctx.manifest["platform"],
-                  "data_dir": ctx.data_dir, "app_dir": ctx.app_dir if IS_MAC else "",
+                  "data_dir": ctx.data_dir,
                   "log": LOG.f.name if LOG.f else "", "portable": PORTABLE, "package": PKG,
                   "installed": st if ctx.installed() else None, "game_files": valid_game_folder(ctx.game_dir),
                   "game_dir": ctx.game_dir, "save_exists": have_save(ctx.data_dir),
@@ -3177,9 +2500,6 @@ def gui_main(args):
                   "code_mods": setup_code_mods(ctx),
                   # "Preparing shaders: models (experimental)": opt-in, off by default
                   "model_sweep": model_sweep_wanted(ctx), "model_sweep_text": MODEL_SWEEP_TEXT,
-                  # the decomp version (decomp_setup.py): offered on macOS in development builds only
-                  "decomp_offered": decomp_offered(ctx.manifest), "decomp": decomp_wanted(ctx),
-                  "decomp_text": decomp_setup.DECOMP_TEXT, "decomp_docs": decomp_setup.DOCS_URL,
                   "toolchain": ctx.manifest["toolchain"]})
 
     def reply(req, ok=True, **kw):
@@ -3187,7 +2507,7 @@ def gui_main(args):
         GUI.emit(kw)
 
     def fail(req, problem, message):
-        reply(req, False, problem=problem, message=plain_text(message))
+        reply(req, False, problem=problem, message=str(message))
 
     def probe(req):
         p = req.get("path") or ""
@@ -3283,10 +2603,6 @@ def gui_main(args):
             if not isinstance(req["code_mods"], bool):
                 return fail(req, "bad_request", "code_mods must be a boolean")
             ctx.args.code_mods = "1" if req["code_mods"] else "0"
-        if "decomp" in req:
-            if not isinstance(req["decomp"], bool):
-                return fail(req, "bad_request", "decomp must be a boolean")
-            ctx.args.decomp = req["decomp"]
         if "skip_shader_prebuild" in req:
             ctx.args.skip_shader_prebuild = bool(req["skip_shader_prebuild"])
         if "model_sweep" in req:
@@ -3311,7 +2627,7 @@ def gui_main(args):
             source = ("installed", ctx.game_dir)
         else:
             return fail(req, "bad_request", "unknown source")
-        steps = plan_steps(kind, decomp_wanted(ctx))
+        steps = plan_steps(kind)
         GUI.emit({"event": "plan", "id": req.get("id"), "steps": [{"id": s, "title": STEP_TITLES[s]} for s in steps]})
         try:
             state = install(ctx, source, session["keys"], session["info"])
@@ -3322,7 +2638,6 @@ def gui_main(args):
             session.update(keys=None, info=None)
         tdir = toolchain_dir(ctx.data_dir)
         reply(req, app=state.get("app", ""), exe=state.get("exe", ""), data_dir=ctx.data_dir,
-              decomp_exe=state.get("decomp_exe", ""), decomp_error=state.get("decomp_error", ""),
               game_dir=state.get("game_dir", ""), save_exists=have_save(ctx.data_dir),
               toolchain_bytes=folder_size(tdir) if os.path.isdir(tdir) else 0)
 
@@ -3361,22 +2676,9 @@ def gui_main(args):
         launch(st, ctx.data_dir)
         reply(req)
 
-    def do_start_decomp(req):
-        """{on: bool}: start the decomp version instead of the normal game from now on"""
-        st = ctx.state()
-        on = req.get("on")
-        if not isinstance(on, bool):
-            return fail(req, "bad_request", "on must be a boolean")
-        if on and not (st.get("decomp_exe") and os.path.isfile(st["decomp_exe"])):
-            return fail(req, "not_built", "The decomp version is not built.")
-        st["start_decomp"] = on
-        write_state(ctx.data_dir, st)
-        reply(req, start_decomp=on)
-
     handlers = {"probe": probe, "check_keys": check, "install": do_install, "import_save": save,
                 "import_existing": do_import_existing, "remove_toolchain": do_remove_toolchain,
                 "shortcut": do_shortcut, "launch": do_launch, "hello": lambda req: hello(),
-                "start_decomp": do_start_decomp,
                 "language_sources": do_language_sources, "add_language_source": do_add_language_source,
                 "remove_language_source": do_remove_language_source}
     hello()

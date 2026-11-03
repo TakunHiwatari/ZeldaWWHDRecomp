@@ -44,7 +44,6 @@ class Runtime(unittest.TestCase):
 
     def source(self, name, data):
         self.write(os.path.join(name, "runtime-x86_64"), data)
-        # as_uri(): a valid file URL on Windows too ("file:///C:/..."; "file://C:\\..." is not one)
         return pathlib.Path(self.dir, name).resolve().as_uri() + "/"
 
     def test_the_real_pin(self):

@@ -7,7 +7,6 @@ Packaging the executables into an APK and app-level execution tests are separate
 import argparse
 import hashlib
 import json
-import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -63,8 +62,7 @@ def main():
     if properties.get("Pkg.Revision") != NDK_REVISION:
         parser.error("NDK must be exactly " + NDK_REVISION)
     backend, triple = TARGETS[args.abi]
-    host = "darwin-x86_64" if platform.system() == "Darwin" else "linux-x86_64"
-    ndk_tools = ndk / "toolchains/llvm/prebuilt" / host
+    ndk_tools = ndk / "toolchains/llvm/prebuilt/linux-x86_64"
     native, target, package = out / "native", out / "target", out / "package"
     if package.exists():
         parser.error("remove the old package directory before rebuilding")

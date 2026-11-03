@@ -15,65 +15,6 @@ import setup  # noqa: E402
 KEY_HEX = "0011223344556677" "8899aabbccddeeff"  # made-up test value
 
 
-class MacSdkFallback(unittest.TestCase):
-    # the linker output from a Mac whose beta SDK is newer than its Command Line Tools' linker
-    MISMATCH = ("linking the game failed (exit code 1):\n"
-                "/Library/Developer/CommandLineTools/SDKs/MacOSX27.0.sdk/usr/lib/libz.1.tbd:4:20: error: unknown architecture\n"
-                "arm64e.x1-macos, arm64e.x1-maccatalyst ]\n"
-                "in '/Library/Developer/CommandLineTools/SDKs/MacOSX27.0.sdk/usr/lib/libz.tbd'; tapi error: malformed file")
-    SDKS = [((27, 0), "/sdk/MacOSX27.0.sdk"), ((26, 1), "/sdk/MacOSX26.1.sdk"),
-            ((15, 5), "/sdk/MacOSX15.5.sdk"), ((13, 3), "/sdk/MacOSX13.3.sdk")]
-
-    def test_mismatch_pattern(self):
-        self.assertTrue(setup.MAC_SDK_MISMATCH.search(self.MISMATCH))
-        self.assertFalse(setup.MAC_SDK_MISMATCH.search("ld: symbol(s) not found for architecture arm64"))
-
-    def test_sdk_versions_and_order(self):
-        self.assertEqual(setup.mac_sdk_version("/x/MacOSX27.0.sdk"), (27, 0))
-        self.assertEqual(setup.mac_sdk_version("/x/MacOSX26.sdk/"), (26, 0))
-        self.assertIsNone(setup.mac_sdk_version("/x/MacOSX.sdk"))
-        # older SDKs only, newest first, never below the game's deployment target (14.0)
-        self.assertEqual(setup.mac_fallback_sdks("/sdk/MacOSX27.0.sdk", self.SDKS),
-                         ["/sdk/MacOSX26.1.sdk", "/sdk/MacOSX15.5.sdk"])
-        # an unversioned current path (Xcode's MacOSX.sdk) gets its version from the list
-        sdks = [((26, 1), "/clt/MacOSX26.1.sdk"), ((26, 0), "/xcode/MacOSX.sdk"), ((15, 4), "/clt/MacOSX15.4.sdk")]
-        self.assertEqual(setup.mac_fallback_sdks("/xcode/MacOSX.sdk", sdks), ["/clt/MacOSX15.4.sdk"])
-
-    def _link(self, works_with, env=None):
-        calls = []
-        def run_logged(cmd, env=None, what=""):
-            sdk = (env or {}).get("SDKROOT")
-            calls.append(sdk)
-            if sdk != works_with:
-                raise setup.SetupError(self.MISMATCH)
-            return ""
-        with mock.patch.object(setup, "IS_MAC", True), \
-             mock.patch.object(setup, "run_logged", side_effect=run_logged), \
-             mock.patch.object(setup, "mac_sdks", return_value=self.SDKS), \
-             mock.patch.object(setup, "mac_current_sdk", return_value="/sdk/MacOSX27.0.sdk"), \
-             mock.patch.object(setup, "say"):
-            setup.link_with_sdk_fallback(["clang++"], env)
-        return calls
-
-    def test_retries_with_an_older_sdk(self):
-        self.assertEqual(self._link("/sdk/MacOSX15.5.sdk", {}), [None, "/sdk/MacOSX26.1.sdk", "/sdk/MacOSX15.5.sdk"])
-
-    def test_clear_message_when_no_sdk_works(self):
-        with self.assertRaises(setup.SetupError) as e:
-            self._link("/none", {})
-        self.assertIn("Update the Command Line Tools", str(e.exception))
-
-    def test_other_errors_and_explicit_sdkroot_are_not_retried(self):
-        with mock.patch.object(setup, "IS_MAC", True), \
-             mock.patch.object(setup, "run_logged", side_effect=setup.SetupError("ld: symbol(s) not found")) as run:
-            with self.assertRaises(setup.SetupError):
-                setup.link_with_sdk_fallback(["clang++"], {})
-            self.assertEqual(run.call_count, 1)
-        with mock.patch.object(setup, "IS_MAC", True), \
-             mock.patch.object(setup, "run_logged", side_effect=setup.SetupError(self.MISMATCH)) as run:
-            with self.assertRaises(setup.SetupError):
-                setup.link_with_sdk_fallback(["clang++"], {"SDKROOT": "/chosen.sdk"})  # the player chose the SDK
-            self.assertEqual(run.call_count, 1)
 class ShaderPreparationBoundary(unittest.TestCase):
     def test_unexpected_preparation_error_does_not_abort_setup(self):
         import shader_prebuild
@@ -214,7 +155,7 @@ class GuestBuildConfig(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             release = os.path.join(directory, "release")
             data = os.path.join(release, "data")
-            paths = {"python": os.path.join(release, "tools", "python", "python.exe"),
+            paths = {"python": os.path.join(release, "tools", "python", "bin", "python3"),
                      "compiler": os.path.join(data, "toolchain", "bin", "zig"),
                      "builder": os.path.join(release, "tools", "guestmod", "build_guest_mod.py")}
             for path in paths.values():
@@ -243,7 +184,6 @@ class GuestBuildConfig(unittest.TestCase):
             self.assertNotIn("UNRELATED_ENV", config)
 
 
-
 class SetupPython(unittest.TestCase):
     def test_probe_checks_codec_and_version_in_isolation(self):
         with mock.patch.object(setup.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
@@ -258,30 +198,14 @@ class SetupPython(unittest.TestCase):
         with mock.patch.object(setup.subprocess, "run", side_effect=setup.subprocess.TimeoutExpired("python", 15)):
             self.assertFalse(setup.python_setup_capable("python"))
 
-    def test_windows_bundled_only_even_with_capable_ambient(self):
-        with mock.patch.multiple(setup, IS_WIN=True, PKG="release"), \
-             mock.patch.object(setup, "python_setup_capable", return_value=True) as probe, \
-             mock.patch.object(setup, "download") as download:
-            self.assertEqual(setup.ensure_setup_python("data"), os.path.join("release", "tools", "python", "python.exe"))
-            probe.assert_called_once_with(os.path.join("release", "tools", "python", "python.exe"))
-            download.assert_not_called()
-        with mock.patch.multiple(setup, IS_WIN=True), \
-             mock.patch.object(setup, "python_setup_capable", return_value=False), \
-             mock.patch.object(setup, "download") as download:
-            with self.assertRaisesRegex(setup.SetupError, "complete Windows release"):
-                setup.ensure_setup_python("data")
-            download.assert_not_called()
-
     def test_capable_ambient_no_download(self):
-        with mock.patch.multiple(setup, IS_WIN=False), \
-             mock.patch.object(setup, "python_setup_capable", return_value=True), \
+        with mock.patch.object(setup, "python_setup_capable", return_value=True), \
              mock.patch.object(setup, "download") as download:
             self.assertEqual(setup.ensure_setup_python("data"), sys.executable)
             download.assert_not_called()
 
     def test_old_or_missing_codec_provisions_each_supported_platform(self):
-        for mac, arch, key in ((False, "x86_64", "linux"), (False, "aarch64", "linux-aarch64"),
-                               (True, "aarch64", "macos"), (True, "x86_64", "macos-x86_64")):
+        for arch, key in (("x86_64", "linux"), ("aarch64", "linux-aarch64")):
             with self.subTest(key=key), tempfile.TemporaryDirectory() as d:
                 def fetch(url, dst, sha, size, label):
                     self.assertEqual(url, setup.load_toolchains()["python"][key]["url"])
@@ -289,8 +213,7 @@ class SetupPython(unittest.TestCase):
                         f.write(b"authored archive placeholder")
                 def unpack(command, **kwargs):
                     os.makedirs(os.path.join(command[-1], "python", "bin"))
-                with mock.patch.multiple(setup, IS_WIN=False, IS_MAC=mac, IS_LINUX=not mac), \
-                     mock.patch.object(setup, "host_arch", return_value=arch), \
+                with mock.patch.object(setup, "host_arch", return_value=arch), \
                      mock.patch.object(setup, "python_setup_capable", side_effect=[False, True]), \
                      mock.patch.object(setup, "download", side_effect=fetch), \
                      mock.patch.object(setup, "run_logged", side_effect=unpack), \
@@ -306,8 +229,7 @@ class SetupPython(unittest.TestCase):
             os.makedirs(root)
             with open(os.path.join(root, ".wwhd-python"), "w") as f:
                 f.write(setup.load_toolchains()["python"]["linux"]["sha256"])
-            with mock.patch.multiple(setup, IS_WIN=False, IS_MAC=False, IS_LINUX=True), \
-                 mock.patch.object(setup, "host_arch", return_value="x86_64"), \
+            with mock.patch.object(setup, "host_arch", return_value="x86_64"), \
                  mock.patch.object(setup, "python_setup_capable", side_effect=[False, True]) as probe, \
                  mock.patch.object(setup, "download") as download:
                 result = setup.ensure_setup_python(d)
@@ -354,121 +276,17 @@ class SetupPython(unittest.TestCase):
 
 
 class AtomicReplace(unittest.TestCase):
-    """Publishing files the running game polls (issue #282: WinError 5 replacing code-mods-status.json)."""
+    """Publishing files the running game polls (issue #282)."""
     cm = setup.code_mods
 
-    def test_windows_uses_posix_rename_first(self):
-        with mock.patch.object(self.cm.os, 'name', 'nt'), \
-             mock.patch.object(self.cm, '_posix_rename', return_value=True) as posix, \
-             mock.patch.object(self.cm.os, 'replace') as replace:
-            setup.atomic_replace('source', 'destination')
-        posix.assert_called_once_with('source', 'destination')
-        replace.assert_not_called()
-
-    def test_unsupported_posix_rename_falls_back_to_os_replace(self):
-        with mock.patch.object(self.cm.os, 'name', 'nt'), \
-             mock.patch.object(self.cm, '_posix_rename', return_value=False), \
-             mock.patch.object(self.cm.os, 'replace') as replace:
+    def test_a_single_rename(self):
+        with mock.patch.object(self.cm.os, 'replace') as replace:
             setup.atomic_replace('source', 'destination')
         replace.assert_called_once_with('source', 'destination')
-
-    def test_other_platforms_never_use_the_windows_rename(self):
-        with mock.patch.object(self.cm.os, 'name', 'posix'), \
-             mock.patch.object(self.cm, '_posix_rename') as posix, \
-             mock.patch.object(self.cm.os, 'replace') as replace:
-            setup.atomic_replace('source', 'destination')
-        posix.assert_not_called()
-        replace.assert_called_once_with('source', 'destination')
-
-    def test_transient_windows_readers(self):
-        # a reader without delete sharing (a virus scanner) blocks even the POSIX rename for a moment
-        with mock.patch.object(self.cm.os, 'name', 'nt'), \
-             mock.patch.object(self.cm, '_posix_rename', side_effect=[PermissionError(), False, True]) as posix, \
-             mock.patch.object(self.cm.os, 'replace', side_effect=[PermissionError()]) as replace, \
-             mock.patch.object(self.cm.time, 'sleep') as sleep:
-            setup.atomic_replace('source', 'destination')
-        self.assertEqual(posix.call_count, 3)
-        self.assertEqual(replace.call_count, 1)
-        self.assertEqual(sleep.call_count, 2)
-
-    def test_persistent_denial(self):
-        error = PermissionError('locked')
-        with mock.patch.object(self.cm.os, 'name', 'nt'), \
-             mock.patch.object(self.cm, '_posix_rename', return_value=False), \
-             mock.patch.object(self.cm.os, 'replace', side_effect=error) as replace, \
-             mock.patch.object(self.cm.time, 'monotonic', side_effect=[0, 0, 1, 6]), \
-             mock.patch.object(self.cm.time, 'sleep'):
-            with self.assertRaises(PermissionError) as caught:
+        with mock.patch.object(self.cm.os, 'replace', side_effect=PermissionError()) as replace:
+            with self.assertRaises(PermissionError):  # no retries
                 setup.atomic_replace('source', 'destination')
-        self.assertIs(caught.exception, error)
-        self.assertEqual(replace.call_count, 3)
-
-    def test_other_errors_and_platforms_do_not_retry(self):
-        for platform, error in [('nt', FileNotFoundError()), ('posix', PermissionError())]:
-            with self.subTest(platform=platform, error=error), \
-                 mock.patch.object(self.cm.os, 'name', platform), \
-                 mock.patch.object(self.cm, '_posix_rename', return_value=False), \
-                 mock.patch.object(self.cm.os, 'replace', side_effect=error) as replace:
-                with self.assertRaises(type(error)):
-                    setup.atomic_replace('source', 'destination')
-                replace.assert_called_once()
-
-    def test_windows_errors_map_like_os_replace(self):
-        self.assertIsInstance(self.cm._windows_error(5, 'a', 'b'), PermissionError)
-        self.assertIsInstance(self.cm._windows_error(32, 'a', 'b'), PermissionError)
-        other = self.cm._windows_error(3, 'a', 'b')
-        self.assertNotIsInstance(other, PermissionError)
-        self.assertIsInstance(other, OSError)
-
-    def test_extended_paths(self):
-        if os.name != 'nt':
-            self.skipTest('Windows path forms')
-        self.assertEqual(self.cm._extended_path('C:\\a\\b.json'), '\\\\?\\C:\\a\\b.json')
-        self.assertEqual(self.cm._extended_path('C:/a/b.json'), '\\\\?\\C:\\a\\b.json')
-        self.assertEqual(self.cm._extended_path('\\\\server\\share\\b.json'), '\\\\?\\UNC\\server\\share\\b.json')
-        self.assertEqual(self.cm._extended_path('\\\\?\\C:\\a'), '\\\\?\\C:\\a')
-
-    @unittest.skipUnless(os.name == 'nt', 'Windows rename semantics')
-    def test_replaces_a_file_the_game_holds_open(self):
-        """The real Windows behaviour: a reader that allows delete sharing (the game's) blocks os.replace,
-        not the POSIX-semantics rename, and keeps reading the contents it opened."""
-        import ctypes
-        from ctypes import wintypes
-        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
-        kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
-                                         wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-        kernel32.CreateFileW.restype = wintypes.HANDLE
-        kernel32.ReadFile.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
-                                      ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
-        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-        with tempfile.TemporaryDirectory(prefix='wwhd-282, ') as d:
-            target = os.path.join(d, 'code-mods-status.json')
-            with open(target, 'w') as f:
-                f.write('old')
-            # GENERIC_READ, FILE_SHARE_READ|WRITE|DELETE, OPEN_EXISTING: runtime/src/platform/shared_read.h
-            handle = kernel32.CreateFileW(target, 0x80000000, 7, None, 3, 0, None)
-            self.assertNotEqual(handle, ctypes.c_void_p(-1).value, ctypes.get_last_error())
-            try:
-                with open(target + '.tmp', 'w') as f:
-                    f.write('new')
-                with self.assertRaises(PermissionError):  # the root cause of #282
-                    os.replace(target + '.tmp', target)
-                self.assertTrue(self.cm._posix_rename(target + '.tmp', target),
-                                'FileRenameInfoEx POSIX rename unavailable on this Windows/volume')
-                with open(target) as f:
-                    self.assertEqual(f.read(), 'new')
-                self.assertFalse(os.path.exists(target + '.tmp'))
-                buffer, count = ctypes.create_string_buffer(16), wintypes.DWORD()
-                self.assertTrue(kernel32.ReadFile(handle, buffer, 16, ctypes.byref(count), None))
-                self.assertEqual(buffer.raw[:count.value], b'old')
-            finally:
-                kernel32.CloseHandle(handle)
-            # and through the public helper, with nothing open
-            with open(target + '.tmp', 'w') as f:
-                f.write('newer')
-            setup.atomic_replace(target + '.tmp', target)
-            with open(target) as f:
-                self.assertEqual(f.read(), 'newer')
+        replace.assert_called_once()
 
     def test_progress_publication_never_fails_the_build(self):
         """A progress update that still loses to a reader is skipped; the final status is published."""
@@ -546,8 +364,7 @@ class Paths(unittest.TestCase):
         self.assertEqual(setup.clean_path('"/tmp/a b/c.wux"'), os.path.abspath("/tmp/a b/c.wux"))
         self.assertEqual(setup.clean_path("'/tmp/x'"), os.path.abspath("/tmp/x"))
         self.assertEqual(setup.clean_path("  "), "")
-        if not setup.IS_WIN:
-            self.assertEqual(setup.clean_path("/tmp/My\\ Game.wux "), "/tmp/My Game.wux")
+        self.assertEqual(setup.clean_path("/tmp/My\\ Game.wux "), "/tmp/My Game.wux")
 
     def test_game_folder(self):
         with tempfile.TemporaryDirectory() as d:
@@ -581,7 +398,6 @@ class DataDir(unittest.TestCase):
         setup.PORTABLE = False
         self.assertEqual(setup.default_data_dir(), setup.legacy_data_dir())
 
-    @unittest.skipUnless(setup.IS_LINUX, "the XDG rule is the Linux one")
     def test_legacy_respects_xdg_data_home(self):
         saved = os.environ.get("XDG_DATA_HOME")
         os.environ["XDG_DATA_HOME"] = "/tmp/wwhd-xdg"
@@ -594,17 +410,16 @@ class DataDir(unittest.TestCase):
                 os.environ["XDG_DATA_HOME"] = saved
 
     def test_legacy_folder_name(self):
-        # the same name as host::config_dir on Linux; "WWHD" on Windows (setup_gui.cpp data_dir_of)
-        self.assertEqual(os.path.basename(setup.legacy_data_dir()), "WWHD" if setup.IS_WIN else "wwhd")
+        # the same name as host::config_dir (setup_gui.cpp data_dir_of)
+        self.assertEqual(os.path.basename(setup.legacy_data_dir()), "wwhd")
 
 
 class AppImagePortableHome(unittest.TestCase):
     """The AppImage's portable mode is the runtime's: "<image>.home" next to the file becomes $HOME
     (issue #55). With the XDG variables unset, every folder setup derives on Linux (game and code,
     compiler, settings, shader caches, launcher and menu entry) must then sit under that $HOME: nothing
-    may come from the password database or another fixed place. Runs on Linux and macOS (Linux rules forced)."""
+    may come from the password database or another fixed place."""
 
-    @unittest.skipIf(sys.platform.startswith("win"), "~ is %USERPROFILE% there, not $HOME")
     def test_every_folder_follows_home(self):
         import shader_prebuild
         from pathlib import Path
@@ -614,10 +429,7 @@ class AppImagePortableHome(unittest.TestCase):
             os.makedirs(home)
             env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_") and k != "WWHD_USER_DIR"}
             env.update(HOME=home, APPIMAGE=image)
-            with mock.patch.dict(os.environ, env, clear=True), \
-                    mock.patch.object(setup, "IS_MAC", False), mock.patch.object(setup, "IS_WIN", False), \
-                    mock.patch.object(setup, "IS_LINUX", True), mock.patch.object(setup, "PORTABLE", False), \
-                    mock.patch.object(shader_prebuild.os.sys, "platform", "linux"):
+            with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(setup, "PORTABLE", False):
                 data = setup.default_data_dir()
                 self.assertEqual(data, os.path.join(home, ".local", "share", "wwhd"))
                 self.assertEqual(setup.toolchain_dir(data), os.path.join(data, "toolchain"))
@@ -853,9 +665,8 @@ class Recipe(unittest.TestCase):
     def test_toolchains_pinned(self):
         tcs = setup.load_toolchains()
         for name, tc in tcs["toolchains"].items():
-            if tc["kind"] != "xcode-clt":
-                self.assertRegex(tc["sha256"], r"^[0-9a-f]{64}$", name)
-                self.assertTrue(tc["url"].startswith("https://"), name)
+            self.assertRegex(tc["sha256"], r"^[0-9a-f]{64}$", name)
+            self.assertTrue(tc["url"].startswith("https://"), name)
         for name, py in tcs["python"].items():
             self.assertRegex(py["sha256"], r"^[0-9a-f]{64}$", name)
 
@@ -919,89 +730,6 @@ class Arch(unittest.TestCase):
         self.assertEqual(tcs["toolchains"]["zig-0.16.0-aarch64"]["target"].split("-")[0], "aarch64")
         self.assertIn("aarch64", tcs["toolchains"]["zig-0.16.0-aarch64"]["url"])
         self.assertIn("aarch64", tcs["python"]["linux-aarch64"]["url"])
-
-    def test_windows_arm64_pins(self):
-        tcs = setup.load_toolchains()
-        tc = tcs["toolchains"]["llvm-mingw-20260922-aarch64"]
-        self.assertEqual(tc["kind"], "llvm-mingw")
-        self.assertEqual(tc["triple"], "aarch64-w64-mingw32")
-        self.assertIn("ucrt-aarch64", tc["url"])
-        self.assertNotIn("triple", tcs["toolchains"]["llvm-mingw-20260922"])  # x86-64: the default triple
-        self.assertIn("embed-arm64", tcs["python"]["windows-arm64"]["url"])
-        files = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "release", "python-windows-arm64-files.json")
-        with open(files) as f:
-            expected = json.load(f)
-        self.assertEqual(expected["sha256"], tcs["python"]["windows-arm64"]["sha256"])
-        self.assertEqual(expected["url"], tcs["python"]["windows-arm64"]["url"])
-        for name in ("python.exe", "pythonw.exe", "python3.dll", "LICENSE.txt"):
-            self.assertIn(name, expected["files"])
-
-
-class NoScriptHost(unittest.TestCase):
-    """Antivirus heuristics read "unsigned program starts PowerShell" as a dropper (issue #58): the Windows setup
-    uses the Windows API instead (the release ships Python, setup.py uses ctypes)."""
-
-    def test_no_powershell(self):
-        here = os.path.dirname(os.path.abspath(__file__))
-        for name in ("setup.py", "install-windows.bat"):
-            with open(os.path.join(here, name), encoding="utf-8") as f:
-                self.assertNotIn("powershell", f.read().lower(), name)
-        self.assertFalse(os.path.exists(os.path.join(here, "bootstrap-windows.ps1")))
-
-    @unittest.skipUnless(setup.IS_WIN, "Windows only")
-    def test_shortcut(self):
-        self.assertTrue(os.path.isdir(setup.win_known_folder(0x02)))
-        self.assertTrue(os.path.isdir(setup.win_known_folder(0x10)))
-        with tempfile.TemporaryDirectory() as d:
-            link = os.path.join(d, "Wind Waker HD test.lnk")
-            setup.win_shortcut(link, sys.executable, "--game game --save save", d, sys.executable)
-            with open(link, "rb") as f:
-                head = f.read(20)
-            self.assertEqual(head[:4], b"\x4c\x00\x00\x00")  # a shell link header
-            self.assertEqual(head[4:20], bytes.fromhex("0114020000000000c000000000000046"))  # its CLSID
-            setup.win_shortcut(link, sys.executable, workdir=d)  # replaces it
-
-
-class BundledPython(unittest.TestCase):
-    """The Windows release ships the pinned embeddable Python in tools/python; guard.py allows exactly its files."""
-
-    def setUp(self):
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "release"))
-        import guard
-        self.guard = guard
-        with open(guard.PYTHON_FILES) as f:
-            self.expected = json.load(f)
-
-    def test_manifest_matches_pin(self):
-        pin = setup.load_toolchains()["python"]["windows"]
-        self.assertEqual(self.expected["sha256"], pin["sha256"])
-        self.assertEqual(self.expected["url"], pin["url"])
-        for name in ("python.exe", "pythonw.exe", "python3.dll", "LICENSE.txt"):
-            self.assertIn(name, self.expected["files"])
-
-    def test_guard_picks_the_release_python(self):
-        self.assertEqual(self.guard.python_files("dist/WindWakerHD-v1-windows-arm64.zip"), self.guard.PYTHON_FILES_ARM64)
-        self.assertEqual(self.guard.python_files(os.path.join("x", "WindWakerHD-v1-windows-arm64", "")), self.guard.PYTHON_FILES_ARM64)
-        self.assertEqual(self.guard.python_files("dist/WindWakerHD-v1-windows-x86_64.zip"), self.guard.PYTHON_FILES)
-
-    def test_guard_rejects_other_files(self):
-        with tempfile.TemporaryDirectory() as d:
-            py = os.path.join(d, "WindWakerHD-x", "tools", "python")
-            os.makedirs(py)
-            with open(os.path.join(py, "python.exe"), "wb") as f:
-                f.write(b"MZ not the real one")
-            with open(os.path.join(py, "dropper.exe"), "wb") as f:
-                f.write(b"MZ")
-            problems, _ = self.guard.scan(d)
-            text = "\n".join(problems)
-            self.assertIn("python.exe: differs", text)
-            self.assertIn("dropper.exe: not a file", text)
-            self.assertIn("lacks files", text)
-
-    def test_windows_finds_bundled_python(self):
-        # what the GUI and --console-setup start (tools/installer/gui/console_setup_win.cpp)
-        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gui", "console_setup_win.cpp")) as f:
-            self.assertIn('"tools\\\\python\\\\python.exe"', f.read())
 
 
 class NonInteractive(unittest.TestCase):
@@ -1163,10 +891,8 @@ class ModelSweepOption(unittest.TestCase):
 
     def test_off_by_default_on_every_platform(self):
         with mock.patch.dict(os.environ, {}, clear=True):
-            for mac in (False, True):
-                with mock.patch.object(setup, "IS_MAC", mac):
-                    self.assertFalse(setup.model_sweep_wanted(self.ctx()))
-                    self.assertFalse(setup.model_sweep_wanted(self.ctx(), setup.UI(False)))
+            self.assertFalse(setup.model_sweep_wanted(self.ctx()))
+            self.assertFalse(setup.model_sweep_wanted(self.ctx(), setup.UI(False)))
 
     def test_question_marked_experimental_defaults_to_the_last_choice(self):
         with mock.patch.dict(os.environ, {}, clear=True):
@@ -1230,50 +956,38 @@ class CodeModsBuild(unittest.TestCase):
             ctx.state = lambda: {"code_mods": True}
             self.assertTrue(setup.setup_code_mods(ctx, setup.UI(False)))
 
-    def test_setup_writes_both_host_settings_preserving_other_options(self):
+    def test_setup_writes_host_settings_preserving_other_options(self):
         from pathlib import Path
-        import plistlib
         with tempfile.TemporaryDirectory() as d:
-            for mac in (False, True):
-                filename = "display.plist" if mac else "settings.ini"
-                path = Path(d, "user", filename)
-                path.parent.mkdir(exist_ok=True)
-                path.write_bytes(plistlib.dumps({"other": "keep"}) if mac else b"other=keep\ncode-mods=0\n")
-                with mock.patch.multiple(setup, IS_MAC=mac, PORTABLE=True), \
-                     mock.patch.dict(os.environ, {}, clear=True):
-                    for hooks in (True, False):
-                        setup.write_code_mods_setting(d, hooks)
-                        values = plistlib.loads(path.read_bytes()) if mac else dict(
-                            line.split("=", 1) for line in path.read_text().splitlines())
-                        self.assertEqual(values["other"], "keep")
-                        self.assertEqual(values["code-mods"], "1" if hooks else "0")
+            path = Path(d, "user", "settings.ini")
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"other=keep\ncode-mods=0\n")
+            with mock.patch.multiple(setup, PORTABLE=True), mock.patch.dict(os.environ, {}, clear=True):
+                for hooks in (True, False):
+                    setup.write_code_mods_setting(d, hooks)
+                    values = dict(line.split("=", 1) for line in path.read_text().splitlines())
+                    self.assertEqual(values["other"], "keep")
+                    self.assertEqual(values["code-mods"], "1" if hooks else "0")
 
     def test_setup_host_setting_locations_and_overrides(self):
         from pathlib import Path
-        import plistlib
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {
-                "HOME": d, "USERPROFILE": d, "APPDATA": d, "XDG_CONFIG_HOME": d}, clear=True):
-            for mac, win, suffix in ((True, False, "Library/Application Support/wwhd/display.plist"),
-                                     (False, True, "WWHD/settings.ini"),
-                                     (False, False, "wwhd/settings.ini")):
-                with mock.patch.multiple(setup, IS_MAC=mac, IS_WIN=win, PORTABLE=False):
-                    setup.write_code_mods_setting(d, True)
-                    self.assertTrue(Path(d, suffix).is_file())
-                    override = Path(d, "override.plist" if mac else "override.ini")
-                    with mock.patch.dict(os.environ, {
-                            "WWHD_DISPLAY_SETTINGS" if mac else "WWHD_SETTINGS": str(override)}):
-                        setup.write_code_mods_setting(d, False)
-                    values = plistlib.loads(override.read_bytes()) if mac else dict(
-                        line.split("=", 1) for line in override.read_text().splitlines())
-                    self.assertEqual(values["code-mods"], "0")
+                "HOME": d, "XDG_CONFIG_HOME": d}, clear=True):
+            with mock.patch.multiple(setup, PORTABLE=False):
+                setup.write_code_mods_setting(d, True)
+                self.assertTrue(Path(d, "wwhd/settings.ini").is_file())
+                override = Path(d, "override.ini")
+                with mock.patch.dict(os.environ, {"WWHD_SETTINGS": str(override)}):
+                    setup.write_code_mods_setting(d, False)
+                values = dict(line.split("=", 1) for line in override.read_text().splitlines())
+                self.assertEqual(values["code-mods"], "0")
 
     def test_setup_install_publishes_choice_settings_and_variant(self):
         from pathlib import Path
         from types import SimpleNamespace
-        import plistlib
         package_test = os.environ.get("WWHD_SETUP_MOD_PACKAGE_TEST")
-        # the test program needs the host's PATH (Windows: its DLLs) although setup runs in a clean environment
-        host_env = {k: v for k, v in os.environ.items() if k.upper() in ("PATH", "SYSTEMROOT", "WINDIR")}
+        # the test program needs the host's PATH although setup runs in a clean environment
+        host_env = {k: v for k, v in os.environ.items() if k.upper() == "PATH"}
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {}, clear=True):
             root = Path(d)
             game = root / "game"
@@ -1294,7 +1008,7 @@ class CodeModsBuild(unittest.TestCase):
                 return 1
             def link(tc, manifest, objs, work, target):
                 Path(target).write_bytes(b"synthetic executable")
-            with mock.patch.multiple(setup, PKG=root, PORTABLE=True, IS_MAC=True), \
+            with mock.patch.multiple(setup, PKG=root, PORTABLE=True), \
                  mock.patch.object(setup, "valid_game_folder", return_value=True), \
                  mock.patch.object(setup, "game_folder_title", return_value=None), \
                  mock.patch.object(setup, "check_game_version"), \
@@ -1311,7 +1025,7 @@ class CodeModsBuild(unittest.TestCase):
                     on = mode == "1"
                     self.assertEqual(state["code_mods"], on)
                     self.assertEqual(recomp.call_args.kwargs["hooks"], on)
-                    values = plistlib.loads((data / "user/display.plist").read_bytes())
+                    values = dict(line.split("=", 1) for line in (data / "user/settings.ini").read_text().splitlines())
                     self.assertEqual(values["code-mods"], mode)
                     active = json.loads((data / "code-mods-active.json").read_text())
                     ready = json.loads((Path(active["exe"]).parents[1] / "ready.json").read_text())
@@ -1321,8 +1035,6 @@ class CodeModsBuild(unittest.TestCase):
                     self.assertTrue(Path(active["exe"]).is_file())
                     self.assertEqual(active["user_dir"], str((data / "user").resolve()))
                     if package_test:
-                        with mock.patch.object(setup, "IS_MAC", False):
-                            setup.write_code_mods_setting(data, on)
                         import subprocess
                         subprocess.run([package_test,
                                         "--setup-code-mods", str(data)], check=True, env=host_env)
@@ -1384,7 +1096,7 @@ class CodeModsBuild(unittest.TestCase):
                  mock.patch.object(setup, "compile_gamecode", side_effect=compile_code), \
                  mock.patch.object(setup, "link_game", side_effect=link) as linker:
                 data.mkdir()
-                initial = root / "initial.exe"
+                initial = root / "initial"
                 initial.write_bytes(b"hooks off")
                 generated = root / "initial-gen"
                 generated.mkdir()
@@ -1465,49 +1177,6 @@ class CodeModsBuild(unittest.TestCase):
             self.assertEqual(json.loads(status.read_text())["state"], "error")
 
 
-class MacAppIcon(unittest.TestCase):
-    """The installed macOS app gets the game's own icon, made from the player's game files."""
-
-    def _game(self, d):
-        import struct
-        meta = os.path.join(d, "game", "meta")
-        os.makedirs(meta)
-        w = h = 4
-        header = bytes([0, 0, 2]) + bytes(9) + struct.pack("<HH", w, h) + bytes([32, 8])
-        with open(os.path.join(meta, "iconTex.tga"), "wb") as f:
-            f.write(header + bytes([10, 20, 30, 255]) * (w * h))
-
-    def test_icns_holds_the_png(self):
-        import struct
-        with tempfile.TemporaryDirectory() as d:
-            self._game(d)
-            png = setup.game_icon_png(d)
-            icns = setup.mac_icns(png)
-            self.assertEqual(icns[:4], b"icns")
-            self.assertEqual(struct.unpack(">I", icns[4:8])[0], len(icns))
-            self.assertEqual(icns[8:12], b"ic07")
-            self.assertEqual(icns[16:], png)
-
-    @unittest.skipUnless(sys.platform == "darwin", "codesign")
-    def test_mac_app_icon_only_with_game_icon(self):
-        import plistlib
-        with tempfile.TemporaryDirectory() as d:
-            exe = os.path.join(d, "exe")
-            with open(exe, "w") as f:
-                f.write("#!/bin/sh\n")
-            for with_icon in (False, True):
-                data = os.path.join(d, "data%d" % with_icon)
-                os.makedirs(data)
-                if with_icon:
-                    self._game(data)
-                app = os.path.join(d, "Apps%d" % with_icon, "Wind Waker HD.app")
-                setup.mac_app(app, exe, data, "v0.2.11")
-                with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
-                    info = plistlib.load(f)
-                self.assertEqual(info.get("CFBundleIconFile"), "AppIcon" if with_icon else None)
-                self.assertEqual(os.path.isfile(os.path.join(app, "Contents", "Resources", "AppIcon.icns")), with_icon)
-
-
 class Download(unittest.TestCase):
     """setup.download: retries, resume with range requests, the player's own copy (issue #113)."""
     DATA = bytes(range(256)) * 4096  # 1 MiB of fixture bytes
@@ -1566,21 +1235,6 @@ class Download(unittest.TestCase):
                 setup.download("https://example.invalid/tc.zip", os.path.join(d, "tc.zip"), self.SHA, 1, "test", wait=0)
             self.assertIn("antivirus or security program", str(e.exception))
 
-    def test_certificate_error_falls_back_to_windows_curl(self):
-        def urlopen(req, timeout=None):
-            raise setup.urllib.error.URLError("[SSL: CERTIFICATE_VERIFY_FAILED] unable to get local issuer certificate")
-        def curl_download(curl, url, tmp):
-            with open(tmp, "wb") as f:
-                f.write(self.DATA)
-            return True
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(setup.urllib.request, "urlopen", urlopen), \
-                mock.patch.object(setup, "PKG", d), mock.patch.object(setup, "HERE", d), \
-                mock.patch.object(setup, "windows_curl", lambda: "curl.exe"), \
-                mock.patch.object(setup, "curl_download", curl_download):
-            dst = os.path.join(d, "tc.zip")
-            setup.download("https://example.invalid/tc.zip", dst, self.SHA, len(self.DATA), "test", wait=0)
-            self.assertEqual(setup.file_sha256(dst), self.SHA)
-
     def test_uses_players_own_copy(self):
         def urlopen(req, timeout=None):
             raise AssertionError("must not download")
@@ -1593,159 +1247,7 @@ class Download(unittest.TestCase):
             self.assertEqual(setup.file_sha256(dst), self.SHA)
 
 
-
-class DecompRelease(unittest.TestCase):
-    """The decomp release (docs/decomp-build.md): sdk/decomp_hooks.txt reaches the recompiler."""
-
-    def run_recompile(self, pkg, build_name="USA"):
-        calls = []
-
-        def run_logged(cmd, cwd=None, env=None, what=""):
-            calls.append(cmd)
-            os.makedirs(cmd[3], exist_ok=True)
-            open(os.path.join(cmd[3], "code_000.c"), "w").close()
-
-        build = mock.Mock(canonical=build_name == "USA")
-        build.name = build_name
-        with mock.patch.object(setup, "PKG", pkg), mock.patch.object(setup, "run_logged", run_logged), \
-                mock.patch.object(setup.game_builds, "identify", return_value=build):
-            setup.recompile(os.path.join(pkg, "game"), os.path.join(pkg, "gen"))
-        return calls[0]
-
-    def test_regular_release_has_no_list(self):
-        with tempfile.TemporaryDirectory() as d:
-            self.assertIsNone(setup.decomp_hooks_file())
-            self.assertNotIn("--decomp-hooks", self.run_recompile(d))
-
-    def test_decomp_release_passes_its_list(self):
-        with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, "sdk"))
-            hooks = os.path.join(d, "sdk", "decomp_hooks.txt")
-            with open(hooks, "w") as f:
-                f.write("02000020\n")
-            cmd = self.run_recompile(d)
-            self.assertEqual(cmd[cmd.index("--decomp-hooks") + 1], hooks)
-            with self.assertRaises(setup.SetupError) as e:
-                self.run_recompile(d, "EUR")
-            self.assertIn("USA game only", str(e.exception))
-
-    def test_manifest_and_list_must_agree(self):
-        with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, "sdk"))
-            plat = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
-            m = {"platform": plat, "variant": "decomp"}
-            with open(os.path.join(d, "sdk", "manifest.json"), "w") as f:
-                json.dump(m, f)
-            with mock.patch.object(setup, "PKG", d), mock.patch.object(setup, "IS_LINUX", False):
-                with self.assertRaises(setup.SetupError):
-                    setup.load_manifest()
-                open(os.path.join(d, "sdk", "decomp_hooks.txt"), "w").close()
-                self.assertEqual(setup.load_manifest()["variant"], "decomp")
-
-
-class LongPaths(unittest.TestCase):
-    """Issue #144: a release unpacked twice into Downloads by Windows' "Extract All" (the dev build's longer
-    name) put the deepest files of llvm-mingw beyond MAX_PATH. Setup's file operations use extended-length
-    paths (longpath); a data folder too deep for the game and its tools stops setup before any download."""
-
-    # the reporter's folder (a 6-letter account name) and the matching release folder of v0.2.10
-    DEVEL = "C:\\Users\\player\\Downloads\\" + "\\".join(["WindWakerHD-v0.2.12-devel.a84118c0-windows-x86_64"] * 2)
-    RELEASE = "C:\\Users\\player\\Downloads\\" + "\\".join(["WindWakerHD-v0.2.10-windows-x86_64"] * 2)
-
-    def test_longpath_windows(self):
-        lp = lambda p: setup.longpath(p, windows=True)
-        self.assertEqual(lp("C:\\Games\\WindWakerHD\\data"), "\\\\?\\C:\\Games\\WindWakerHD\\data")
-        self.assertEqual(lp("C:/Games/WindWakerHD/./x/../data/"), "\\\\?\\C:\\Games\\WindWakerHD\\data")
-        self.assertEqual(lp("\\\\server\\share\\WWHD"), "\\\\?\\UNC\\server\\share\\WWHD")
-        self.assertEqual(lp("\\\\?\\C:\\already"), "\\\\?\\C:\\already")  # never twice
-        self.assertEqual(lp("\\\\.\\pipe\\x"), "\\\\.\\pipe\\x")  # device paths unchanged
-        from pathlib import PureWindowsPath
-        self.assertEqual(lp(PureWindowsPath("C:\\a\\b")), "\\\\?\\C:\\a\\b")
-        # forward slashes (MSYS2's Python writes them), mixed separators, doubled ones: always backslashes
-        self.assertEqual(lp("D:/a/_temp/msys64/tmp/x/code-builds/bbbb"), "\\\\?\\D:\\a\\_temp\\msys64\\tmp\\x\\code-builds\\bbbb")
-        self.assertEqual(lp("D:\\a/b\\\\c//d"), "\\\\?\\D:\\a\\b\\c\\d")
-        self.assertEqual(lp("//server/share/WWHD/../x"), "\\\\?\\UNC\\server\\share\\x")
-        # a drive root keeps its backslash; ".." never climbs above it
-        for root in ("D:/", "D:\\", "D:", "D:/a/.."):
-            self.assertEqual(lp(root), "\\\\?\\D:\\")
-        self.assertEqual(lp("C:/../.."), "\\\\?\\C:\\")
-        for p in ("C:/x/y", "\\\\server\\share\\y"):
-            self.assertNotIn("/", lp(p))
-            self.assertEqual(setup.plain_path(lp(p)), setup.windows_path(p))
-
-    def test_windows_path(self):
-        self.assertEqual(setup.windows_path("C:/Games//WWHD/./data/"), "C:\\Games\\WWHD\\data")
-        self.assertEqual(setup.windows_path("relative/./dir/../x"), "relative\\x")
-        self.assertEqual(setup.windows_path("//srv/share"), "\\\\srv\\share\\")
-
-    def test_msys2_python_keeps_ordinary_paths(self):
-        # a Python that joins paths with "/" cannot use \\?\ paths (shutil and os.walk append with it)
-        with mock.patch.object(setup, "NATIVE_WINDOWS_PATHS", False):
-            p = "D:/a/_temp/msys64/tmp/x"
-            self.assertIs(setup.longpath(p), p)
-        self.assertEqual(setup.NATIVE_WINDOWS_PATHS, setup.IS_WIN and os.path.join("a", "b") == "a\\b")
-
-    def test_longpath_other_platforms_unchanged(self):
-        for p in ("/home/player/wwhd", "relative/dir", "C:\\x"):
-            self.assertIs(setup.longpath(p, windows=False), p)
-        if not setup.IS_WIN:
-            p = "/Users/player/wwhd"
-            self.assertIs(setup.longpath(p), p)
-
-    def test_shader_prebuild_agrees(self):
-        import shader_prebuild
-        p = os.path.abspath(os.path.join("some", "cache"))
-        self.assertEqual(shader_prebuild.longpath(p), setup.longpath(p))
-
-    def test_messages_show_normal_paths(self):
-        for p in ("C:\\Games\\WWHD", "\\\\server\\share\\WWHD"):
-            self.assertEqual(setup.plain_path(setup.longpath(p, windows=True)), p)
-        err = FileNotFoundError(2, "No such file or directory")
-        err.filename = setup.longpath("C:\\Users\\player\\Downloads\\x\\data\\toolchain", windows=True)
-        text = setup.plain_text(err)
-        self.assertNotIn("\\\\?\\", text)
-        self.assertIn("'C:\\\\Users\\\\player\\\\Downloads", text)  # repr doubles the backslashes
-        with mock.patch.object(setup, "GUI", None), mock.patch("builtins.print") as out:
-            setup.say("Removed \\\\?\\C:\\Users\\player\\x and \\\\?\\UNC\\srv\\s\\y")
-        out.assert_called_once_with("Removed C:\\Users\\player\\x and \\\\srv\\s\\y", flush=True)
-
-    def test_measured_depths(self):
-        # the numbers the limit is made of (setup.py, "long paths on Windows")
-        self.assertEqual(setup.DEEPEST_DATA_PATH, 78)
-        self.assertEqual(setup.MAX_DATA_DIR_CHARS, 180)
-        # the deepest names nobody here chooses: a game file and the compiler the setup starts
-        game = "game\\content\\Common\\AudioRes\\stream\\Kugutu_Taraba_Intro_CK.w.32.dspadpcm.bfstm"
-        self.assertEqual(len(game), setup.DEEPEST_DATA_PATH)
-        for tc in setup.load_toolchains()["toolchains"].values():
-            if tc["kind"] == "llvm-mingw":
-                triple = tc.get("triple", "x86_64-w64-mingw32")
-                for program in ("-clang.exe", "-clang++.exe"):
-                    exe = "toolchain\\%s\\bin\\%s%s" % (tc["dir"], triple, program)
-                    self.assertLessEqual(len(exe), setup.DEEPEST_DATA_PATH, exe)
-        # every name the game and setup choose themselves: within 64 (the staging suffixes at their longest)
-        import shader_prebuild  # noqa: F401  (the Python side of the shader caches)
-        t8 = ".t" + "f" * 8
-        own = [
-            "user\\shader-prebuild\\live\\vk-%s.bin.recipes%s" % ("f" * 12, t8),       # pipeline cache recipes
-            "user\\shader-prebuild\\live\\vulkan-shaders\\spirv.bin" + t8,
-            "user\\shader-prebuild\\generation-abcdefgh\\manifest.json" + t8,           # also Python's mkstemp
-            "user\\shader-prebuild\\generation-abcdefgh\\headstart.bin" + t8,
-            "user\\shader-prebuild\\launcher.json" + t8,
-            "user\\shadercache\\vk-%s.bin.recipes%s" % ("f" * 12, t8),                # without prepared shaders
-            "user\\screenshots\\WindWakerHD_2026-10-11_02-33-07.png",
-            "code-build-%s.partial\\obj\\code_0123.c.o" % ("f" * 16),
-            "code-builds\\%s\\bin\\wwhd.exe" % ("f" * 16),
-            "game-lang\\EU.tmp\\content\\Common\\Pack\\permanent_2d_euitalian.pack",
-        ]
-        for path in own:
-            self.assertLessEqual(len(path), 64, path)
-        # save backups (the runtime's mod manager) keep the game's save folder below their own: at most as
-        # deep as the game files
-        backup = "save-backups\\2026-10-12_03-15-00-mod-abcdefg-99\\save\\user\\cking_pic_order0.sav"
-        self.assertLessEqual(len(backup), setup.DEEPEST_DATA_PATH)
-        self.assertEqual(len(setup.code_mods.cache_name("f" * 64)), 16)
-        self.assertEqual(os.path.basename(setup.game_staging_dir(tempfile.gettempdir())), "gnew")
-
+class CodeBuildFolders(unittest.TestCase):
     def test_short_code_build_folders(self):
         # code-builds/<16 hex digits>; the 64-digit folders of earlier releases are still recognised
         from pathlib import Path
@@ -1760,358 +1262,16 @@ class LongPaths(unittest.TestCase):
                 setup.code_mods.make_build_space(setup, root)
             self.assertEqual(sorted(p.name for p in (root / "code-builds").iterdir()), [active[:16]])
 
-    def test_reporter_folder(self):
-        # the reporter's folder: the compiler's deepest file (118 characters below unpack.tmp) is beyond MAX_PATH
-        self.assertEqual(len(self.DEVEL), 125)
-        self.assertGreater(len(self.DEVEL + "\\data\\toolchain\\unpack.tmp\\") + 117, setup.WINDOWS_MAX_PATH)
-        self.assertLessEqual(len(self.RELEASE + "\\data\\toolchain\\unpack.tmp\\") + 117, setup.WINDOWS_MAX_PATH)
-        # with longpath() setup unpacks it there, and the game and its tools stay within MAX_PATH: no stop,
-        # also with a long account name
-        for folder in (self.DEVEL, self.RELEASE, self.DEVEL.replace("player", "a.much.longer.account.name"),
-                       "C:\\Games\\WindWakerHD"):
-            self.assertIsNone(setup.path_length_problem(folder + "\\data", folder, windows=True), folder)
-        # 51 characters more than the reporter's: one too many for the game's own files
-        deeper = self.DEVEL.replace("player", "player" + "x" * 51)
-        self.assertEqual(setup.path_length_problem(deeper + "\\data", deeper, windows=True),
-                         "This folder's path is too long for Windows (176 characters, at most 175 work). Move the Wind "
-                         "Waker HD folder to a shorter place such as C:\\Games\\WindWakerHD and start it again.")
-        # only on Windows
-        self.assertIsNone(setup.path_length_problem("/x" * 200, "/x" * 199, windows=False))
-
-    def test_limit_boundary(self):
-        pkg = "C:\\" + "p" * (setup.MAX_DATA_DIR_CHARS - len("\\data") - 3)
-        self.assertEqual(len(pkg), 175)
-        self.assertEqual(len(pkg + "\\data"), setup.MAX_DATA_DIR_CHARS)
-        self.assertIsNone(setup.path_length_problem(pkg + "\\data", pkg, windows=True))
-        self.assertIsNotNone(setup.path_length_problem(pkg + "p\\data", pkg + "p", windows=True))
-        # given as an extended-length path, or with another case of the drive letter: the same folder
-        self.assertIn("(176 characters, at most 175 work)",
-                      setup.path_length_problem(setup.longpath(pkg + "p\\data", windows=True), "c" + pkg[1:] + "p",
-                                                windows=True))
-
-    def test_install_folder_outside_the_release(self):
-        data = "D:\\" + "\\".join(["games"] * 30)
-        msg = setup.path_length_problem(data, self.RELEASE, windows=True)
-        self.assertIn("The install folder's path is too long for Windows (%d characters, at most 180 work)" % len(data), msg)
-
-    def test_setup_stops_before_anything_else(self):
-        with tempfile.TemporaryDirectory() as d:
-            data = os.path.join(d, "x" * (setup.MAX_DATA_DIR_CHARS - len(d)), "data")
-            args = mock.Mock(data_dir=data, app_dir=None)
-            saved = setup.LOG.f
-            try:
-                with mock.patch.object(setup, "IS_WIN", True), mock.patch.object(setup, "PKG", os.path.dirname(data)), \
-                        mock.patch.object(setup, "load_manifest", return_value={"version": "v0", "exe": "wwhd"}):
-                    with self.assertRaises(setup.SetupError) as e:
-                        setup.Ctx(args)
-                self.assertTrue(str(e.exception).startswith("This folder's path is too long for Windows"))
-                with open(os.path.join(data, "setup.log"), encoding="utf-8") as f:
-                    self.assertIn("too long for Windows", f.read())
-            finally:
-                if setup.LOG.f is not saved:
-                    setup.LOG.f.close()
-                setup.LOG.f = saved
-
-    def test_unpacks_a_deep_compiler_archive_into_a_deep_folder(self):
-        # On Windows the member ends up far beyond MAX_PATH (about 300 characters); elsewhere the same code path runs.
-        import zipfile
-        top = tempfile.mkdtemp()
-        self.addCleanup(lambda: __import__("shutil").rmtree(setup.longpath(top), ignore_errors=True))
-        # deep only where setup uses \\?\ paths (not with MSYS2's Python, see NATIVE_WINDOWS_PATHS)
-        deep = setup.NATIVE_WINDOWS_PATHS or not setup.IS_WIN
-        data = os.path.join(top, "d" * max(1, (120 if deep else 20) - len(top) - 1))
-        os.makedirs(data)
-        member = "llvm-mingw-test/" + "/".join(["python-lib-site-packages-%02d" % i for i in range(5 if deep else 2)]) + "/deep_module.pyd"
-        arc = os.path.join(top, "src.zip")
-        with zipfile.ZipFile(arc, "w") as z:
-            z.writestr(member, b"deep")
-            z.writestr("llvm-mingw-test/bin/x86_64-w64-mingw32-clang.exe", b"")
-        sha = setup.file_sha256(arc)
-        pins = {"toolchains": {"test-mingw": {"kind": "llvm-mingw", "url": "https://example.invalid/llvm-mingw-test.zip",
-                                              "sha256": sha, "size": os.path.getsize(arc), "dir": "llvm-mingw-test"}}}
-        env = {k: v for k, v in os.environ.items() if k != "WWHD_TOOLCHAIN_DIR"}
-        fetch = lambda url, dst, *a, **k: __import__("shutil").copyfile(arc, dst)
-        with mock.patch.object(setup, "load_toolchains", return_value=pins), mock.patch.object(setup, "download", fetch), \
-                mock.patch.dict(os.environ, env, clear=True), mock.patch.object(setup, "say"):
-            tc = setup.get_toolchain("test-mingw", data, setup.UI(False))
-        root = os.path.join(data, "toolchain")
-        deep = os.path.join(root, *member.split("/"))
-        if setup.NATIVE_WINDOWS_PATHS:
-            self.assertGreater(len(os.path.join(root, "unpack.tmp", *member.split("/"))), 260)
-        with open(setup.longpath(deep), "rb") as f:
-            self.assertEqual(f.read(), b"deep")
-        self.assertEqual(tc.cc, [os.path.join(root, "llvm-mingw-test", "bin", "x86_64-w64-mingw32-clang.exe")])
-        self.assertEqual(sorted(os.listdir(root)), ["llvm-mingw-test"])  # no unpack.tmp, no archive left
-        marker = os.path.join(root, "llvm-mingw-test", ".wwhd-toolchain")  # text mode: "\r\n" on Windows
-        self.assertEqual(setup.folder_size(root), 4 + os.path.getsize(setup.longpath(marker)))  # the deep file and the marker
-        with mock.patch.object(setup, "say"):
-            setup.remove_toolchain(data)
-        self.assertFalse(os.path.exists(root))
-
-
-class DecompOption(unittest.TestCase):
-    """Setup's optional decomp version (decomp_setup.py): gates, the bundled source check, the remembered
-    option, the link line."""
-    DEV = {"version": "v0.2.13-devel.0123abcd", "platform": "macos-arm64", "decomp": {"tree_sha256": ""}}
-
-    def test_dev_build_gate(self):
-        ds = setup.decomp_setup
-        self.assertTrue(ds.is_dev_version("v0.2.13-devel.0123abcd"))
-        self.assertTrue(ds.is_dev_version("development build"))
-        for v in ("v0.2.13", "v0.2.13-rc1", "", None, "v0.2.13-devel.", "devel-0123abcd"):
-            self.assertFalse(ds.is_dev_version(v), v)
-        self.assertTrue(ds.offered(self.DEV, True))
-        self.assertFalse(ds.offered(dict(self.DEV, version="v0.2.13"), True))   # a release
-        self.assertFalse(ds.offered({k: v for k, v in self.DEV.items() if k != "decomp"}, True))  # no parts
-
-    def test_platform_gate(self):
-        self.assertFalse(setup.decomp_setup.offered(self.DEV, False))
-        with mock.patch.object(setup, "IS_MAC", False):
-            self.assertFalse(setup.decomp_offered(self.DEV))
-        with mock.patch.object(setup, "IS_MAC", True):
-            self.assertTrue(setup.decomp_offered(self.DEV))
-
-    def wanted(self, manifest, arg, state, mac=True):
-        ctx = mock.Mock(manifest=manifest, args=mock.Mock(decomp=arg))
-        ctx.state.return_value = state
-        with mock.patch.object(setup, "IS_MAC", mac):
-            return setup.decomp_wanted(ctx)
-
-    def test_option_default_off_and_remembered(self):
-        self.assertFalse(self.wanted(self.DEV, None, {}))                 # off by default
-        self.assertTrue(self.wanted(self.DEV, True, {}))                  # --decomp / the checkbox
-        self.assertTrue(self.wanted(self.DEV, None, {"decomp": True}))    # a repair or update remembers it
-        self.assertFalse(self.wanted(self.DEV, False, {"decomp": True}))  # --no-decomp
-        self.assertFalse(self.wanted(self.DEV, True, {}, mac=False))      # never where it is not offered
-        self.assertFalse(self.wanted(dict(self.DEV, version="v0.2.13"), True, {"decomp": True}))
-
-    def test_steps(self):
-        self.assertEqual(setup.plan_steps("installed", True)[-2:], ["shaders", "decomp"])
-        self.assertNotIn("decomp", setup.plan_steps("installed"))
-        self.assertIn("decomp", setup.STEP_TITLES)
-
-    # the decomp source: downloaded (a GitHub archive of the pinned commit), unpacked, checked
-    FILES = {"wwhd_src/a.cpp": "/* 02000020 */\nvoid f() {}\n", "tools/verify/units/a.txt": "src wwhd_src/a.cpp\n",
-             "LICENSE": "CC0\n", "docs/not-needed.md": "x\n"}
-
-    def archive(self, d, name, files, prefix="wwhd-2c1deae/"):
-        import io
-        import tarfile
-        path = os.path.join(d, name)
-        with tarfile.open(path, "w:gz") as t:
-            for rel, text in files.items():
-                data = text.encode()
-                info = tarfile.TarInfo(prefix + rel)
-                info.size = len(data)
-                t.addfile(info, io.BytesIO(data))
-        return path
-
-    def expected_digest(self, d, files):
-        tree = os.path.join(d, "expected")
-        for rel, text in files.items():
-            if setup.decomp_setup.in_source(rel):
-                os.makedirs(os.path.dirname(os.path.join(tree, rel)), exist_ok=True)
-                with open(os.path.join(tree, rel), "wb") as f:  # the archive's bytes ("w" writes CRLF on Windows)
-                    f.write(text.encode())
-        return setup.decomp_setup.tree_digest(tree)
-
-    def test_digest_platform_independent(self):
-        # the same files listed as on Windows (ntpath: '\\', another walk order) or from a \\?\ root hash the same
-        import ntpath
-        import posixpath
-        ds = setup.decomp_setup
-        h = {rel: hashlib.sha256(text.encode()).hexdigest() for rel, text in self.FILES.items()}
-        posix = [(posixpath.join(*rel.split("/")), v) for rel, v in h.items()]
-        windows = [(ntpath.join(*rel.split("/")), v) for rel, v in reversed(list(h.items()))]
-        self.assertIn("\\", windows[0][0])
-        self.assertEqual(ds.digest_entries(windows), ds.digest_entries(posix))
-        # the line format the release's hash was made with: "SHA-256 PATH\n", sorted bytewise by path
-        lines = "".join("%s %s\n" % (h[rel], rel) for rel in sorted(h, key=lambda r: r.encode()))
-        self.assertEqual(ds.digest_entries(posix), hashlib.sha256(lines.encode()).hexdigest())
-        with tempfile.TemporaryDirectory() as d:
-            for rel, text in self.FILES.items():
-                os.makedirs(os.path.dirname(os.path.join(d, "t", rel)), exist_ok=True)
-                with open(os.path.join(d, "t", rel), "wb") as f:
-                    f.write(text.encode())
-            self.assertEqual(ds.tree_digest(os.path.join(d, "t")), ds.digest_entries(posix))
-            self.assertEqual(ds.tree_digest(os.path.join(d, "t") + os.sep), ds.digest_entries(posix))
-            # a root written another way (as longpath() writes one on Windows): only the names below count
-            walk = [(r.replace(os.path.join(d, "t"), "\\\\?\\C:\\x"), dn, fn) for r, dn, fn in os.walk(os.path.join(d, "t"))]
-            real_open = open
-            with mock.patch.object(ds.os, "walk", lambda root: iter(walk)), \
-                    mock.patch("builtins.open", lambda p, m="r": real_open(p.replace("\\\\?\\C:\\x", os.path.join(d, "t")), m)):
-                self.assertEqual(ds.tree_digest("\\\\?\\C:\\x"), ds.digest_entries(posix))
-
-    def fetch(self, data, d, source, fail=None):
-        """decomp_setup.fetch_source with download() copying `source` (or raising `fail`); returns (root, urls)"""
-        urls = []
-
-        def download(url, dst, sha256, size, label):
-            urls.append((url, sha256, label))
-            if fail:
-                raise fail
-            import shutil as sh
-            sh.copyfile(source, dst)
-        s = mock.Mock(download=download, say=lambda *a: None, LOG=mock.Mock(), SetupError=setup.SetupError,
-                      longpath=setup.longpath, plain_text=setup.plain_text)
-        return setup.decomp_setup.fetch_source(s, data, d), urls
-
-    def test_source_download_and_check(self):
-        ds = setup.decomp_setup
-        with tempfile.TemporaryDirectory() as d:
-            src = self.archive(d, "a.tar.gz", self.FILES)
-            pin = {"revision": "2c1deae" + "0" * 33, "tree_sha256": self.expected_digest(d, self.FILES),
-                   "download_bytes": 8100000}
-            data = os.path.join(d, "data")
-            root, urls = self.fetch(data, pin, src)
-            self.assertEqual(root, os.path.join(data, "decomp-src", pin["revision"][:12]))  # short name (#144)
-            self.assertTrue(os.path.isfile(os.path.join(root, "wwhd_src", "a.cpp")))
-            self.assertFalse(os.path.exists(os.path.join(root, "docs")))  # only what the build needs
-            self.assertEqual(urls[0][0], ds.ARCHIVE_URL % pin["revision"])
-            self.assertIsNone(urls[0][1])  # the unpacked tree is checked, not GitHub's archive
-            self.assertEqual(urls[0][2], "Downloading the decomp source (about 8 MB)")
-            self.assertEqual(os.listdir(os.path.join(data, "decomp-src")), [pin["revision"][:12]])  # no archive left
-            # an update with the same pin: nothing downloaded
-            root2, urls2 = self.fetch(data, pin, src)
-            self.assertEqual((root2, urls2), (root, []))
-            # another pin: downloaded again, the old copy removed
-            pin2 = dict(pin, revision="1" * 40)
-            root3, urls3 = self.fetch(data, pin2, src)
-            self.assertEqual(len(urls3), 1)
-            self.assertEqual(os.listdir(os.path.join(data, "decomp-src")), [pin2["revision"][:12]])
-            # a damaged cached copy is downloaded again
-            with open(os.path.join(root3, "LICENSE"), "a") as f:
-                f.write("changed\n")
-            _, urls4 = self.fetch(data, pin2, src)
-            self.assertEqual(len(urls4), 1)
-
-    def test_source_tamper_detected(self):
-        with tempfile.TemporaryDirectory() as d:
-            pin = {"revision": "2" * 40, "tree_sha256": self.expected_digest(d, self.FILES)}
-            bad = self.archive(d, "bad.tar.gz", dict(self.FILES, **{"wwhd_src/a.cpp": "void f() { evil(); }\n"}))
-            data = os.path.join(d, "data")
-            with self.assertRaises(setup.SetupError) as e:
-                self.fetch(data, pin, bad)
-            self.assertIn("Couldn't download the decomp source", str(e.exception))
-            self.assertIn("SHA-256", str(e.exception))
-            self.assertFalse(os.path.exists(os.path.join(data, "decomp-src")))  # nothing kept
-            unsafe = self.archive(d, "unsafe.tar.gz", {"wwhd_src/../../x": "x"})
-            with self.assertRaises(setup.SetupError):
-                self.fetch(data, pin, unsafe)
-            self.assertFalse(os.path.exists(os.path.join(d, "x")))
-
-    def test_source_file_operations_use_longpath(self):
-        # Windows extended-length paths for setup's own unpacking, checking and moving (issue #144)
-        with tempfile.TemporaryDirectory() as d:
-            src = self.archive(d, "a.tar.gz", self.FILES)
-            pin = {"revision": "4" * 40, "tree_sha256": self.expected_digest(d, self.FILES)}
-            seen = []
-
-            def lp(p):
-                seen.append(os.path.relpath(p, d))
-                return p
-            with mock.patch.object(setup, "longpath", lp):
-                self.fetch(os.path.join(d, "data"), pin, src)
-            root = os.path.join("data", "decomp-src", "4" * 12)
-            for p in (os.path.dirname(root), root + ".tmp", root):
-                self.assertIn(p, seen)
-
-    def test_source_offline(self):
-        with tempfile.TemporaryDirectory() as d:
-            pin = {"revision": "3" * 40, "tree_sha256": "0" * 64}
-            offline = setup.SetupError("could not download https://github.com/...: [Errno 8] nodename nor servname provided")
-            with self.assertRaises(setup.SetupError) as e:
-                self.fetch(os.path.join(d, "data"), pin, None, fail=offline)
-            msg = str(e.exception)
-            self.assertTrue(msg.startswith("Couldn't download the decomp source \u2014 check your internet connection "
-                                           "and try again"), msg)
-            self.assertFalse(os.path.exists(os.path.join(d, "data", "decomp-src")))
-
-    def test_digest_ignores_finder_files(self):
-        ds = setup.decomp_setup
-        with tempfile.TemporaryDirectory() as d:
-            with open(os.path.join(d, "a.cpp"), "w") as f:
-                f.write("x")
-            before = ds.tree_digest(d)
-            for junk in (".DS_Store", "._a.cpp"):
-                open(os.path.join(d, junk), "w").close()
-            self.assertEqual(ds.tree_digest(d), before)
-
-    def test_digest_independent_of_walk_order(self):
-        ds = setup.decomp_setup
-        with tempfile.TemporaryDirectory() as d:
-            for rel in ("b/x", "a/y", "a/z", "c"):
-                os.makedirs(os.path.dirname(os.path.join(d, "t1", rel)) or d, exist_ok=True)
-                os.makedirs(os.path.dirname(os.path.join(d, "t2", rel)) or d, exist_ok=True)
-            for rel in ("c", "a/z", "b/x", "a/y"):
-                for t in ("t1", "t2"):
-                    with open(os.path.join(d, t, rel), "wb") as f:
-                        f.write(rel.encode())
-            self.assertEqual(ds.tree_digest(os.path.join(d, "t1")), ds.tree_digest(os.path.join(d, "t2")))
-
-    def test_link_line_glue(self):
-        calls = []
-        tc = setup.Toolchain(["cc"], ["c++"], ["ar"])
-        with tempfile.TemporaryDirectory() as d, \
-                mock.patch.object(setup, "run_logged", lambda cmd, **kw: calls.append(cmd)), \
-                mock.patch.object(setup, "link_with_sdk_fallback", lambda cmd, env: calls.append(cmd) or
-                                  open(os.path.join(d, "out"), "w").close()):
-            setup.link_game(tc, {"link": ["{gamecode}", "-o", "{out}"]}, ["g.o"], d, os.path.join(d, "out"),
-                            recipe=["{sdk}/decomp/obj/main.o", "{decomp_glue}", "{gamecode}", "-o", "{out}"],
-                            glue=["hooks.o", "u1.o"])
-        link = calls[-1]
-        self.assertEqual(link[1:4], [setup.fwd(os.path.join(setup.PKG, "sdk")) + "/decomp/obj/main.o", "hooks.o", "u1.o"])
-
-    def test_response_files_are_utf8(self):
-        # Windows links through response files; a folder with characters outside the code page (an emoji,
-        # Asian scripts) stopped setup with "'charmap' codec can't encode" before they were written as UTF-8
-        calls = []
-        tc = setup.Toolchain(["cc"], ["c++"], ["ar"], rsp=True)
-        with tempfile.TemporaryDirectory() as root:
-            d = os.path.join(root, "\U0001f3ae Games \u6e38\u620f")
-            os.makedirs(d)
-            obj = os.path.join(d, "g.o")
-            with mock.patch.object(setup, "run_logged", lambda cmd, **kw: calls.append(cmd)), \
-                    mock.patch.object(setup, "link_with_sdk_fallback", lambda cmd, env: calls.append(cmd) or
-                                      open(os.path.join(d, "out"), "w").close()):
-                setup.link_game(tc, {"link": ["{gamecode}", "-o", "{out}"]}, [obj], d, os.path.join(d, "out"))
-            for name in ("ar.rsp", "link.rsp"):
-                with open(os.path.join(d, name), encoding="utf-8") as f:
-                    self.assertIn("\U0001f3ae Games \u6e38\u620f", f.read(), name)
-
-    def test_state_keeps_decomp_exe_relative(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(setup, "PORTABLE", True):
-            exe = os.path.join(d, "bin", "wwhd-decomp")
-            setup.write_state(d, {"exe": os.path.join(d, "bin", "wwhd"), "decomp_exe": exe, "start_decomp": True})
-            with open(os.path.join(d, "install.json")) as f:
-                self.assertEqual(json.load(f)["decomp_exe"], "bin/wwhd-decomp")
-            self.assertEqual(setup.read_state(d)["decomp_exe"], exe)
-
-    def test_launch_chooses_version(self):
-        with tempfile.TemporaryDirectory() as d:
-            exe, dexe = os.path.join(d, "wwhd"), os.path.join(d, "wwhd-decomp")
-            open(dexe, "w").close()
-            started = []
-            with mock.patch.object(setup.subprocess, "Popen", lambda args, **kw: started.append(args[0])), \
-                    mock.patch.object(setup, "say", lambda *a: None), mock.patch.object(setup, "IS_MAC", False):
-                st = {"exe": exe, "decomp_exe": dexe}
-                setup.launch(st, d)
-                setup.launch(dict(st, start_decomp=True), d)
-                setup.launch(st, d, decomp=True)
-                os.remove(dexe)
-                setup.launch(dict(st, start_decomp=True), d)  # not built (any more): the normal game
-            self.assertEqual(started, [exe, dexe, dexe, exe])
-
 
 class GameOptions(unittest.TestCase):
-    """issue #266: Wind Waker HD.exe --editor (and the other launchers) pass game options on to the game"""
-    SPACED = 'C:\\Users\\Jo Doe\\my "mods" dir\\'
+    """issue #266: wind-waker-hd --editor (and setup itself) pass game options on to the game"""
+    SPACED = '/home/Jo Doe/my "mods" dir/'
 
     def test_split(self):
         own, game = setup.split_game_args(["--yes", "--editor", "--data-dir", "D", "--renderer", "vulkan",
-                                           "--gui-protocol", "--trace", "--renderer=metal", "--decomp"])
-        self.assertEqual(own, ["--yes", "--data-dir", "D", "--gui-protocol", "--decomp"])
-        self.assertEqual(game, ["--editor", "--renderer", "vulkan", "--trace", "--renderer=metal"])
+                                           "--gui-protocol", "--trace", "--renderer=vulkan", "--repair"])
+        self.assertEqual(own, ["--yes", "--data-dir", "D", "--gui-protocol", "--repair"])
+        self.assertEqual(game, ["--editor", "--renderer", "vulkan", "--trace", "--renderer=vulkan"])
         # everything after "--" is the game's, as it is (a setup option there too)
         own, game = setup.split_game_args(["--data-dir", "D", "--", "--user-dir", self.SPACED, "--yes"])
         self.assertEqual(own, ["--data-dir", "D"])
@@ -2135,35 +1295,22 @@ class GameOptions(unittest.TestCase):
         self.assertTrue(seen["args"].yes)
         self.assertEqual(seen["game"], ["--editor", "--user-dir", self.SPACED])
 
-    def started(self, state, d, game_args=None, mac=False, win=False):
+    def started(self, state, d, game_args=None):
         calls = []
         with mock.patch.object(setup.subprocess, "Popen", lambda args, **kw: calls.append(args)), \
-                mock.patch.object(setup, "say", lambda *a: None), mock.patch.object(setup, "IS_MAC", mac), \
-                mock.patch.object(setup, "IS_WIN", win):
+                mock.patch.object(setup, "say", lambda *a: None):
             setup.launch(state, d, game_args=game_args)
         self.assertEqual(len(calls), 1)
         return calls[0]
 
-    def test_launch_on_each_platform(self):
+    def test_launch(self):
         with tempfile.TemporaryDirectory() as d:
-            exe, app = os.path.join(d, "wwhd"), os.path.join(d, "Wind Waker HD.app")
-            os.mkdir(app)
+            exe = os.path.join(d, "wwhd")
             opts = ["--editor", "--user-dir", self.SPACED]
             fixed = [exe, "--game", os.path.join(d, "game"), "--save", os.path.join(d, "save")]
-            # Windows and Linux (and macOS without an app): appended to the game's own arguments, one list
-            # item each, so spaces and quotes survive (subprocess quotes them for CreateProcess on Windows)
-            self.assertEqual(self.started({"exe": exe}, d, opts, win=True), fixed + opts)
+            # appended to the game's own arguments, one list item each, so spaces and quotes survive
             self.assertEqual(self.started({"exe": exe}, d, opts), fixed + opts)
-            self.assertEqual(self.started({"exe": exe, "app": app}, d, opts, mac=False), fixed + opts)
-            # macOS app (non-portable install): open --args; the app's launcher passes "$@" on
-            self.assertEqual(self.started({"exe": exe, "app": app}, d, opts, mac=True), ["open", app, "--args"] + opts)
-            self.assertEqual(self.started({"exe": exe, "app": app}, d, [], mac=True), ["open", app])
             self.assertEqual(self.started({"exe": exe}, d, []), fixed)
-            # the decomp version gets them too
-            dexe = os.path.join(d, "wwhd-decomp")
-            open(dexe, "w").close()
-            args = self.started({"exe": exe, "decomp_exe": dexe, "start_decomp": True, "app": app}, d, ["--editor"], mac=True)
-            self.assertEqual((args[0], args[-1]), (dexe, "--editor"))
 
     def test_launch_uses_this_runs_options(self):
         """the GUI's launch request and the terminal menu call launch(state, data_dir): main's GAME_ARGS"""
@@ -2177,11 +1324,6 @@ class GameOptions(unittest.TestCase):
             self.assertNotIn("--gui-protocol", args)
             self.assertNotIn("--data-dir", args)
 
-    def test_windows_quoting(self):
-        # what CreateProcess gets for the list (CommandLineToArgvW / the C runtime read it back as one argument)
-        self.assertEqual(setup.subprocess.list2cmdline(["--user-dir", self.SPACED]),
-                         '--user-dir "C:\\Users\\Jo Doe\\my \\"mods\\" dir\\\\"')
-
     def test_same_rule_as_the_launcher(self):
         """tools/installer/gui/game_args.h (the launcher program) lists the same options"""
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gui", "game_args.h")) as f:
@@ -2190,7 +1332,6 @@ class GameOptions(unittest.TestCase):
                  for m in re.finditer(r"(kGameFlags|kGameValueOptions)\[\] = \{([^}]*)\}", text)}
         self.assertEqual(tuple(lists["kGameFlags"]), setup.GAME_FLAGS)
         self.assertEqual(tuple(lists["kGameValueOptions"]), setup.GAME_VALUE_OPTIONS)
-
 
 
 class StoryNotebookStep(unittest.TestCase):

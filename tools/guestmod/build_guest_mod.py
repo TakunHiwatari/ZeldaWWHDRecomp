@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Install-time build of a guest mod (Mod SDK v2 prototype, docs/mod-sdk-v2.md).
 
-usage: build_guest_mod.py PACKAGE_DIR --out CACHE_DIR [--base 0x7F000000] [--cc "xcrun clang"] [--json]
+usage: build_guest_mod.py PACKAGE_DIR --out CACHE_DIR [--base 0x7F000000] [--cc "clang"] [--json]
 
 PACKAGE_DIR holds manifest.json (kind "guest") and the mod's PowerPC relocatable ELF. The mod is
 translated to C (guestmod.py) and compiled by the local compiler into a module
@@ -18,7 +18,6 @@ import argparse
 import hashlib
 import json
 import os
-import platform
 import re
 from pathlib import Path
 import shlex
@@ -37,22 +36,12 @@ CFLAGS = ["-O2", "-ffp-contract=off", "-fno-strict-aliasing", "-w", "-fPIC", "-s
 
 
 def module_ext():
-    s = platform.system()
-    return ".dll" if s == "Windows" else ".dylib" if s == "Darwin" else ".so"
+    return ".so"
 
 
 def default_cc():
     if os.environ.get("CC"):
         return shlex.split(os.environ["CC"])
-    if platform.system() == "Darwin":
-        # macOS can point to another developer folder than the installed Command Line Tools (a removed Xcode,
-        # or one whose license hasn't been accepted; issue #219): use the installed tools directly then
-        clt = "/Library/Developer/CommandLineTools"
-        if not os.environ.get("DEVELOPER_DIR") and os.path.exists(clt + "/usr/bin/clang"):
-            found = subprocess.run(["xcrun", "--find", "clang"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            if found.returncode != 0:
-                os.environ["DEVELOPER_DIR"] = clt
-        return ["xcrun", "clang"]
     return ["clang"]
 
 
@@ -208,7 +197,7 @@ def main():
                     help="guest address of the mod (the mod manager assigns one per enabled mod)")
     compiler_args = ap.add_mutually_exclusive_group()
     compiler_args.add_argument("--cc-json", help="compiler argument vector as JSON (for setup/manager)")
-    compiler_args.add_argument("--cc", help="compiler command (default: $CC, xcrun clang on macOS, clang)")
+    compiler_args.add_argument("--cc", help="compiler command (default: $CC, clang)")
     ap.add_argument("--include", default=default_include(),
                     help="runtime headers (ppc.h, wwhd_guest_abi.h); sdk/include in a release")
     ap.add_argument("--zig-cache", help="setup-selected Zig global cache directory")

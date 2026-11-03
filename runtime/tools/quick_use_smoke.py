@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Private-save boot/input smoke, not a combat acceptance test.
 
-Usage: quick_use_smoke.py BINARY GAME SAVE WORK [--renderer vulkan|metal]
+Usage: quick_use_smoke.py BINARY GAME SAVE WORK [--renderer vulkan]
 WORK must not exist. SAVE must contain a playable Quest Log 1 in user/cking.sav.
 Runs the mod off/on in native 30, interpolation and true60 modes. All settings,
 logs, caches and copied saves stay under WORK; no checkpoints/assets are shipped.
@@ -51,7 +51,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ("binary", "game", "save", "work"):
         parser.add_argument(name, type=lambda value: Path(value).resolve())
-    parser.add_argument("--renderer", choices=("vulkan", "metal"), default="vulkan")
+    parser.add_argument("--renderer", choices=("vulkan",), default="vulkan")
     args = parser.parse_args()
     if args.work.exists():
         parser.error("WORK must be a fresh directory")
