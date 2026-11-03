@@ -103,7 +103,7 @@ void sound(Cpu* c, uint32_t id) {
 }
 
 // the "1 / 2" mark by the HUD's X / Y / R icons (TV, 1280 x 720 units); only once the save has used sets
-constexpr float kMarkX = 1236, kMarkY = 34, kMarkR = 15;
+constexpr float kMarkX = 1252, kMarkY = 86, kMarkR = 13;  // right of the R button
 void draw_mark(int set, float alpha) {
     const uint32_t a = uint32_t(std::lround(std::clamp(alpha, 0.f, 1.f) * 255));
     if (set == g_mark && a == g_mark_alpha) return;
@@ -124,7 +124,7 @@ void draw_mark(int set, float alpha) {
     store.append(kOwner, list, c);
     c = hud::Command{};
     c.anchor = hud::Anchor::TopRight;
-    c.kind = hud::Command::Text, c.text = set == 2 ? "2" : "1", c.size = 22;
+    c.kind = hud::Command::Text, c.text = set == 2 ? "2" : "1", c.size = 19;
     c.x = kMarkX - c.size * 0.25f, c.y = kMarkY - c.size * 0.5f;
     c.rgba = with_alpha(set == 2 ? 0xFFD040FF : 0xFFFFFFFF);
     store.append(kOwner, list, c);
@@ -167,7 +167,13 @@ void item_loadouts_pad(const input::PadState& p) {
     // an enabled L1 mod wins: the press is its own
     if ((jump_anywhere() && (p.virt & input::kVirtJump)) || (infinite(kMoonJump) && (p.virt & input::kVirtMoonJump))) return;
     if (overlay::blocks_input() || fast_forward_active()) return;
-    switch (gate(play_context(), item_ring_open())) {
+    const playctx::PlayContext ctx = play_context();
+    const Gate g = gate(ctx, item_ring_open());
+    if (log_on())
+        LOG("[sets] L pressed: %s (flags %05X, status %08X %08X, mode %08X, mesg %u/%u)",
+            g == Gate::kSwitch ? "switch" : g == Gate::kRefuse ? "refuse" : "ignored", ctx.flags, ctx.player_status0,
+            ctx.player_status1, ctx.mode_flags, ctx.mesg_status, ctx.scope_mesg_status);
+    switch (g) {
     case Gate::kIgnore: break;
     case Gate::kRefuse: g_want = Want::kRefuse; break;
     case Gate::kSwitch: g_want = Want::kSwitch; break;

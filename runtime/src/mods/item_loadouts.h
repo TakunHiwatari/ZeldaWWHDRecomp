@@ -60,6 +60,10 @@ inline bool item_busy(const playctx::PlayContext& c) {
 }
 inline Gate gate(const playctx::PlayContext& c, bool ring_open) {
     using namespace playctx;
+    // the telescope and the Picto Box take Link out of play (their zoom bar and scope text count as a
+    // message) but are an item in use all the same
+    if (c.has(kLink) && !c.has(kEvent) && !c.has(kMenu) && (telescope(c) || picto_mode(c) || first_person(c) || aiming(c)))
+        return Gate::kRefuse;
     if (!c.has(kInPlay) || !c.has(kLink) || talking(c)) return Gate::kIgnore;
     if (ring_open || !item_ring::eligible(c) || item_busy(c)) return Gate::kRefuse;
     return Gate::kSwitch;

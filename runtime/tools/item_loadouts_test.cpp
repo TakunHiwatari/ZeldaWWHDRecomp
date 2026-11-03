@@ -145,6 +145,13 @@ void the_gate() {
         a.player_status0 = st0;
         assert(gate(a, false) == Gate::kRefuse);
     }
+    pc::PlayContext scope;  // the telescope as the game reports it: out of play, its zoom bar and text up
+    scope.flags = pc::kInGame | pc::kLink | pc::kMessage | pc::kZoomBar;
+    scope.player_status0 = pc::kSt0Telescope;
+    scope.mesg_status = scope.scope_mesg_status = 0x11;
+    assert(gate(scope, false) == Gate::kRefuse);
+    scope.flags |= pc::kEvent;  // the same in a cutscene: L does nothing
+    assert(gate(scope, false) == Gate::kIgnore);
     pc::PlayContext h = c;
     h.mode_flags = pc::kModeHookshot;
     assert(gate(h, false) == Gate::kRefuse);
