@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
-// Item sets (Controls > "L switches item sets"; RedotOS, on by default there): in play, L switches the
-// X, Y and R buttons between two sets of items. Set 1 is the game's own; the set that is away from the
+// Item sets (Controls > "D-pad down switches item sets"; RedotOS, on by default there): in play, d-pad
+// down (free in play: the game never reads it there) switches the X, Y and R buttons between two sets of items. Set 1 is the game's own; the set that is away from the
 // buttons is kept in the save as story_mail::Book records, so it is saved and loaded with the Quest
 // Log and full save states carry it:
 //   - in the story area (story_store.h) while the story system runs, else
 //   - in the game's reserved save bytes (dSv_reserve_c, story_mail::kBookOffset, zero in a vanilla
 //     save and unused by the game), in the same record form, which story_block::migrate moves into the
 //     story area unchanged once a story mod is installed.
-// Nothing is written before L is first used, so a save that never switches stays vanilla.
+// Nothing is written before the first switch, so a save that never switches stays vanilla.
 //
 // Switching puts the stored set on the buttons as the game's item screen and the item ring do
 // (item_ring::equip: the save's select items and the play's copy that Link's item use and the HUD
@@ -17,9 +17,10 @@
 // item is gone). Mod items and the story notebook on X / Y / R (story_item_buttons.h, records 13 and
 // 15) belong to a set too; the two HD buttons (3, 4) are left alone.
 //
-// Bart's decisions (2026-11-01): two sets; L in the middle of an item's use is refused (the game's
-// "can't" sound), not queued; L does nothing outside play (cutscenes, menus, talks); an enabled
-// L1 mod (Jump anywhere, the moon jump) wins over the switch.
+// Bart's decisions (2026-11-01): two sets; a switch in the middle of an item's use is refused (the
+// game's "can't" sound), not queued; outside play (cutscenes, menus, talks) the button does nothing new;
+// an enabled mod on the same input (Jump anywhere, the moon jump) wins over the switch. 2026-11-03: on
+// d-pad down instead of L (first built on L, 0.5.0-5).
 //
 // Pure (no game, no host): item_loadouts_test runs it on fixture memory.
 #pragma once
@@ -49,7 +50,7 @@ inline constexpr uint8_t kRecordSetNotebook = story_mail::kRecordItemSetNotebook
 inline constexpr uint16_t kKeySlot = 0x000, kKeyItem = 0x010, kKeyActive = 0x100;
 inline constexpr uint8_t kLowButtons = (1u << kButtons) - 1;  // bits of X, Y, R in records 13 / 15
 
-// ---- when L may switch ----
+// ---- when the button may switch ----
 enum class Gate { kIgnore, kRefuse, kSwitch };
 // an item in use: an aim or a first-person item (the ring's rules), the boomerang in flight, the
 // hookshot or the grappling hook out, something carried (a bomb, a pot)

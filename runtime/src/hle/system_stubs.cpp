@@ -107,7 +107,7 @@ HLE(vpad, VPADRead) {
     const bool repeat = interp::repeat_input();
     input::PadState p = repeat ? last_p : crashrec::read(0);  // live input, recorded/replayed by crash recovery
     if (!repeat) mods::one_screen_pad(p);  // One screen: Minus pauses as Plus (Off-TV Play has no TV to switch to)
-    if (!repeat && !input::pro_controller()) mods::item_loadouts_pad(p);  // L switches the item sets (before the play rules hold it)
+    if (!repeat && !input::pro_controller()) mods::item_loadouts_pad(p);  // d-pad down switches the item sets
     if (!repeat) mods::pad_play_rules(p);  // L and d-pad down by whether Link plays (input_map::play_buttons)
     uint32_t live_virt = p.virt;  // the virtual inputs (Jump, moon jump) as read now: not on a stale repeat
     bool live = !repeat;

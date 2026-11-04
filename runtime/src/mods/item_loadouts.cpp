@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
-// Item sets' runtime (item_loadouts.h has the rules): L read in the game's pad reads (VPADRead, or
-// KPADReadEx in Pro Controller mode) before the play rules hold it back, the switch done at the next
+// Item sets' runtime (item_loadouts.h has the rules): d-pad down read in the game's pad reads (VPADRead,
+// or KPADReadEx in Pro Controller mode) as the play rules hand it on, the switch done at the next
 // frame boundary, the game's sounds, the "1 / 2" mark by the HUD's X / Y / R icons (guest_hud.h) and the
 // option.
 //
 // Option (setting itemLoadouts; WWHD_ITEM_LOADOUTS=0|1 wins): on by default on RedotOS, off elsewhere.
-// It needs L free in play: with "L turns the GamePad page" on, L stays the game's.
+// The button is the Wii U's d-pad down, so it follows the controls mapping. An item button moved to d-pad
+// down (Controls: Move to d-pad down) wins over the switch, as the play rules give it the input.
 // WWHD_ITEM_LOADOUTS_LOG=1 logs each switch and refusal ("[sets] ...").
 #include "item_loadouts.h"
 
@@ -92,7 +93,7 @@ Where where(uint32_t base) {
 std::mutex g_mu;
 enum class Want { kNone, kSwitch, kRefuse };
 Want g_want = Want::kNone;
-bool g_l_down = false;
+bool g_down = false;
 int g_mark = 0;          // the mark drawn now: 0 none, 1 or 2
 uint32_t g_mark_alpha = 0;
 
@@ -138,39 +139,35 @@ void set_item_loadouts_on(bool on) {
     if (!getenv("WWHD_ITEM_LOADOUTS")) hostui::set("itemLoadouts", on ? "1" : "0");
 }
 
-// ---- the pad reads (game thread): before pad_play_rules holds L back in play ----
+// ---- the pad reads (game thread) ----
 void item_loadouts_pad(const input::PadState& p) {
     static std::mutex mu;
     static input_map::Mapping m;
     static uint32_t gen = ~0u;
     static const bool wanted = (play_context_want(true), true);
     (void)wanted;
-    bool l = false;
+    bool down = false;
     {
         std::lock_guard<std::mutex> lk(mu);
         if (const uint32_t g = input_map::generation(); g != gen) {
             m = input_map::current();
             gen = g;
         }
-        // L as play hands it on with the page turn allowed: an input L shares with a game button presses
-        // that button only (input_map::play_buttons)
-        if (!m.l_turns_page && option()) {
-            input_map::Mapping free_l = m;
-            free_l.l_turns_page = true;
-            l = (input_map::play_buttons(free_l, p.buttons, true) & input::kL) != 0;
-        }
+        // d-pad down as play hands it on: an input it shares with a game button presses that button only
+        // (input_map::play_buttons)
+        if (option()) down = (input_map::play_buttons(m, p.buttons, true) & input::kDown) != 0;
     }
     std::lock_guard<std::mutex> lk(g_mu);
-    const bool pressed = l && !g_l_down;
-    g_l_down = l;
+    const bool pressed = down && !g_down;
+    g_down = down;
     if (!pressed) return;
-    // an enabled L1 mod wins: the press is its own
+    // an enabled Jump anywhere or moon jump on the same input wins: the press is its own
     if ((jump_anywhere() && (p.virt & input::kVirtJump)) || (infinite(kMoonJump) && (p.virt & input::kVirtMoonJump))) return;
     if (overlay::blocks_input() || fast_forward_active()) return;
     const playctx::PlayContext ctx = play_context();
     const Gate g = gate(ctx, item_ring_open());
     if (log_on())
-        LOG("[sets] L pressed: %s (flags %05X, status %08X %08X, mode %08X, mesg %u/%u)",
+        LOG("[sets] d-pad down: %s (flags %05X, status %08X %08X, mode %08X, mesg %u/%u)",
             g == Gate::kSwitch ? "switch" : g == Gate::kRefuse ? "refuse" : "ignored", ctx.flags, ctx.player_status0,
             ctx.player_status1, ctx.mode_flags, ctx.mesg_status, ctx.scope_mesg_status);
     switch (g) {
@@ -189,7 +186,7 @@ void item_loadouts_service(Cpu* c) {
     g_want = Want::kNone;
     if (want == Want::kRefuse) {
         sound(c, kSoundRefuse);
-        if (log_on()) LOG("[sets] L refused: an item is in use, or Link can't change items now");
+        if (log_on()) LOG("[sets] refused: an item is in use, or Link can't change items now");
     } else if (want == Want::kSwitch) {
         // (the play state may have changed since the read: check again)
         const Gate now = gate(play_context(), item_ring_open());
@@ -202,7 +199,7 @@ void item_loadouts_service(Cpu* c) {
                 r.slots[2], ld8(kPlaySelect), ld8(kPlaySelect + 1), ld8(kPlaySelect + 2), w.story ? " (story area)" : "");
         } else if (now != Gate::kIgnore) {
             sound(c, kSoundRefuse);
-            LOG("[sets] L: %s", now != Gate::kSwitch ? "refused (Link can't change items now)"
+            LOG("[sets] d-pad down: %s", now != Gate::kSwitch ? "refused (Link can't change items now)"
                                 : !base          ? "no save loaded"
                                                  : "the save's record bytes hold data the port did not write: sets are off");
         }
@@ -219,6 +216,6 @@ void item_loadouts_service(Cpu* c) {
 void item_loadouts_reset() {
     std::lock_guard<std::mutex> lk(g_mu);
     g_want = Want::kNone;
-    g_l_down = false;
+    g_down = false;
 }
 }  // namespace mods
