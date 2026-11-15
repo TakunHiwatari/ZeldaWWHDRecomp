@@ -131,6 +131,28 @@ void mod_items() {
     buttons_are(m, 12, 8, 0);
 }
 
+void old_records() {
+    // 0.5.0-6 wrote kind 27 (now long names): ours move, a long name stays
+    std::vector<uint8_t> book(story_mail::kBookSize, 0);
+    story_mail::Book b(book.data());
+    const uint8_t old = story_mail::kRecordItemSetOld;
+    assert(b.set(old, kKeySlot + 0, 12) && b.set(old, kKeySlot + 1, 0xFF) && b.set(old, kKeySlot + 2, 0));
+    assert(b.set(old, kKeyItem + 0, 0x27) && b.set(old, kKeyItem + 1, 0xFF) && b.set(old, kKeyItem + 2, 0x20));
+    assert(b.set(old, kKeyActive, 2));
+    assert(migrate(b) && !migrate(b));
+    assert(!b.has(old, kKeyActive) && !b.has(old, kKeySlot + 0) && b.free_records() == story_mail::kRecords - 7);
+    assert(active_set(b) == 2 && b.get(kRecordSet, kKeySlot + 0) == 12 && b.get(kRecordSet, kKeyItem + 2) == 0x20);
+    Mem m = fixture();
+    put(m, 0, kNone), put(m, 1, kNone), put(m, 2, kNone);
+    assert(switch_sets(m, kSave, kPlay, book.data(), story_mail::kRecords, false).ok);
+    buttons_are(m, 12, kNone, 0);  // set 1 back as 0.5.0-6 stored it
+    std::vector<uint8_t> named(4 + 4 * 255, 0);
+    story_mail::Book n(named.data(), 255);
+    for (uint16_t i = 0; i < 20; i++) assert(n.set(old, i, uint8_t(0x40 + i)));
+    assert(n.set(old, kKeyActive, 10));  // a 10-character name
+    assert(!migrate(n) && n.get(old, kKeyActive) == 10 && n.get(old, 0) == 0x40);
+}
+
 void the_gate() {
     pc::PlayContext c;
     assert(gate(c, false) == Gate::kIgnore);  // not in play: title, menus, cutscenes
@@ -172,6 +194,7 @@ int main() {
     lost_items();
     refused_books();
     mod_items();
+    old_records();
     the_gate();
     std::puts("item_loadouts_test: ok");
     return 0;

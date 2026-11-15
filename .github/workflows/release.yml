@@ -198,15 +198,17 @@ jobs:
           cmake -S . -B build/rel -G Ninja -DCMAKE_BUILD_TYPE=Release -DWWHD_VERSION="$VERSION" -DGEN_DIR="$PWD/build/gen-stub" \
             -DCMAKE_C_COMPILER="$ZBIN/zcc" -DCMAKE_CXX_COMPILER="$ZBIN/zcxx" \
             -DCMAKE_AR="$ZBIN/zar" -DCMAKE_RANLIB="$ZBIN/zranlib" \
-            -DWWHD_BUNDLED_DEPS=ON -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DWWHD_SETUP_GUI=ON \
+            -DWWHD_BUNDLED_DEPS=ON -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DWWHD_SETUP_GUI=ON -DWWHD_RANDO=ON \
             -DVulkan_INCLUDE_DIR="$HOME/vulkan/include" \
             -DVulkan_LIBRARY="/usr/lib/$ARCH-linux-gnu/libvulkan.so.1"
           cmake --build build/rel
 
       - name: Unit tests
+        # a hung test fails fast: 10 min per test (tests with their own TIMEOUT keep it), 45 min for the step
+        timeout-minutes: 45
         run: |
           export LD_LIBRARY_PATH="$HOME/sdl3/lib"
-          ctest --test-dir build/rel --output-on-failure
+          ctest --test-dir build/rel --output-on-failure --timeout 600
           python3 tools/installer/test_setup.py
           python3 tools/installer/test_python_runtime.py
           python3 tools/recomp/test_builds.py
@@ -376,7 +378,10 @@ jobs:
       - name: Runtime, extractor and runtime SDK (placeholder game code, only to build the runtime)
         run: |
           python3 tools/recomp/stubgen.py build/gen-stub
-          GEN_DIR="$PWD/build/gen-stub" ANDROID_SDK="$ANDROID_HOME" JOBS=4 android/build_native.sh
+          # the version the app reports and checks catalogue mods against (CI has no tags for git describe;
+          # without it a development build counted as 0.0.0 and every mod was unavailable, mods issue #6)
+          WWHD_VERSION="$VERSION" GEN_DIR="$PWD/build/gen-stub" ANDROID_SDK="$ANDROID_HOME" JOBS=4 android/build_native.sh
+          grep -qF "\"$VERSION\"" android/build/game/generated/build_info.cpp || { echo "libmain.so does not carry version $VERSION"; exit 1; }
           cmake --build android/build/game --target wwhd-extract --parallel 4
           NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
           python3 tools/android/package_extractor.py --build android/build/game --ndk "$NDK" --abi "$ABI" --out build/extractor-apk

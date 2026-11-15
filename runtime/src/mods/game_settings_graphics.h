@@ -24,31 +24,35 @@ inline int scale_choice(float scale) {
     return best;
 }
 
-// Frame rate: interp::mode() 0 (30 fps), 1 (frame interpolation at interp::fps()), 2 (true 60)
-// (RedotOS: 30, 60, 90 and 120 fps, the rates the Thor's 120 Hz top panel shows; no True 60)
+// Frame rate: interp::mode() 0 (30 fps), 1 (frame interpolation at interp::fps()), and 60 fps (generated)
+// (framegen.h: mode 0 with frame generation chosen; offered on Vulkan only, as the Settings window offers
+// it: the last choice, left out of the list elsewhere)
+// (RedotOS: 30, 60, 90 and 120 fps, the rates the Thor's 120 Hz top panel shows)
 #ifdef WWHD_REDOTOS
-inline constexpr const char* kRateNames[] = {"30 fps (original)", "60 fps", "90 fps", "120 fps"};
+inline constexpr const char* kRateNames[] = {"30 fps (original)", "60 fps", "90 fps", "120 fps",
+                                             "60 fps (generated, experimental)"};
 inline constexpr int kRates[] = {30, 60, 90, 120};  // the interpolated choices' fps (index 1..3)
-inline constexpr int kRateCount = 4, kTrue60 = -1, kRate60 = 1;
+inline constexpr int kRateCount = 5, kGenerated = 4, kRate60 = 1;
 #else
-inline constexpr const char* kRateNames[] = {"30 fps (original)", "40 fps", "60 fps", "120 fps", "240 fps", "True 60"};  // (experimental: the Settings window says so; the page's plate is narrow)
+inline constexpr const char* kRateNames[] = {"30 fps (original)", "40 fps", "60 fps", "120 fps", "240 fps",
+                                             "60 fps (generated, experimental)"};
 inline constexpr int kRates[] = {30, 40, 60, 120, 240};  // the interpolated choices' fps (index 1..4)
-inline constexpr int kRateCount = 6, kTrue60 = 5, kRate60 = 2;
+inline constexpr int kRateCount = 6, kGenerated = 5, kRate60 = 2;
 #endif
 inline constexpr int kInterpRates = int(sizeof kRates / sizeof kRates[0]);
-inline int rate_choice(int mode, int fps) {
-    if (mode == 2) return kTrue60 >= 0 ? kTrue60 : kRate60;  // (RedotOS: true 60, set elsewhere, shows as 60)
-    if (mode != 1) return 0;
+// generated: frame generation chosen and available (it runs at mode 0 only)
+inline int rate_choice(int mode, int fps, bool generated = false) {
+    if (mode != 1) return generated ? kGenerated : 0;
     for (int i = 1; i < kInterpRates; i++)
         if (kRates[i] == fps) return i;
     return kRate60;  // (an fps the menu doesn't offer: shown as 60)
 }
-struct Rate { int mode, fps; };  // fps 0: keep the interpolation's
+// fps 0: keep the interpolation's; generated: frame generation on (else off: every other choice turns it off)
+struct Rate { int mode, fps; bool generated; };
 inline Rate rate_of(int choice) {
-    if (choice <= 0 || choice >= kRateCount) return {0, 0};
-    if (choice == kTrue60) return {2, 0};
-    if (choice >= kInterpRates) return {0, 0};
-    return {1, kRates[choice]};
+    if (choice <= 0 || choice >= kRateCount) return {0, 0, false};
+    if (choice == kGenerated) return {0, 0, true};
+    return {1, kRates[choice], false};
 }
 
 // Dynamic resolution: the lowest factor (0: off), as the Settings window offers it

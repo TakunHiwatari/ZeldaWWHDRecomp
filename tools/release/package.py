@@ -45,6 +45,10 @@ TOOL_FILES = [
     "tools/recomp/analyze.py",
     "tools/recomp/ppc2c.py",
     "tools/recomp/builds.py",
+    "tools/recomp/randomizer_compat.py",
+    "tools/recomp/randomizer-usa.json",
+    "tools/recomp/randomizer-eu.json",
+    "tools/rando/places.py",  # the spoiler map's places from the player's own stage files
     "tools/recomp/crlive.py",
     "tools/recomp/leaflocal.py",
     "tools/recomp/rawstore.py",
@@ -71,6 +75,8 @@ TOOL_FILES = [
 INSTALLER_FILES = [
     "tools/installer/setup.py",
     "tools/installer/code_mods.py",
+    "tools/installer/randomizer_seeds.py",
+    "tools/installer/object_cache.py",
     "tools/installer/shader_prebuild.py",
     "tools/installer/model_sweep.py",
     "tools/installer/sweep_merge.py",
@@ -122,6 +128,14 @@ VENDORED_LICENSES = {
     "fmt (MIT)": "runtime/third_party/fmt/LICENSE",
     "ImGuizmo (MIT)": "runtime/third_party/imguizmo/LICENSE",
     "xxHash (BSD-2-Clause)": "runtime/third_party/xxhash/LICENSE",
+}
+# tools/bin/wwhd-rando (tools/rando, CMake -DWWHD_RANDO=ON): the in-app randomizer and its libraries
+RANDO_LICENSES = {
+    "TWWHD Randomizer (MIT)": "tools/rando/twwhd_rando/LICENSE.txt",
+    "yaml-cpp (MIT)": "tools/rando/twwhd_rando/libs/yaml-cpp/LICENSE",
+    "TinyXML-2 (Zlib)": "tools/rando/twwhd_rando/libs/tinyxml2/LICENSE.txt",
+    "base64pp (MIT)": "tools/rando/twwhd_rando/libs/base64pp/LICENSE",
+    "BS thread_pool (MIT)": "tools/rando/twwhd_rando/libs/thread-pool/LICENSE.txt",
 }
 
 
@@ -295,9 +309,12 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--toolchain", required=True, help="toolchain id from tools/installer/toolchains.json")
     ap.add_argument("--license", action="append", default=[], help="NAME=PATH of a dependency's license")
+    ap.add_argument("--license-source", action="append", default=[],
+                    help="NAME=TEXT: version and source location of a --license dependency (shown in the index)")
     ap.add_argument("--runtime-file", action="append", default=[], help="file to install next to the executable")
     ap.add_argument("--linkonly-lib", action="append", default=[], help="system library to ship for linking only")
     ap.add_argument("--setup-gui", help="the built graphical installer (wwhd-setup) to include")
+    ap.add_argument("--no-rando", action="store_true", help="leave out the in-app randomizer (a build without -DWWHD_RANDO=ON)")
     ap.add_argument("--no-zip", action="store_true")
     a = ap.parse_args()
 
@@ -360,6 +377,13 @@ def main():
     if not os.path.isfile(os.path.join(build, yaz0_name)):
         sys.exit("%s missing in %s (CMake target wwhd_yaz0)" % (yaz0_name, build))
     copy(os.path.join(build, yaz0_name), os.path.join(pkg, "tools", "lib", yaz0_name))
+    # the in-app randomizer (tools/rando): its command and its data (no game files: tools/release/guard.py)
+    rando = os.path.join(build, "tools", "rando")
+    if not a.no_rando:
+        if not os.path.isfile(os.path.join(rando, "wwhd-rando")):
+            sys.exit("wwhd-rando missing in %s: configure release builds with -DWWHD_RANDO=ON (or --no-rando)" % rando)
+        copy(os.path.join(rando, "wwhd-rando"), os.path.join(pkg, "tools", "bin", "wwhd-rando"))
+        shutil.copytree(os.path.join(rando, "data"), os.path.join(pkg, "tools", "rando", "data"))
 
     # the setup in a terminal (the fallback for the program above), in tools/
     inst = os.path.join(ROOT, "tools", "installer")
@@ -381,11 +405,17 @@ def main():
     licdir = os.path.join(pkg, "third-party-licenses")
     os.makedirs(licdir)
     entries = dict(VENDORED_LICENSES)
+    if not a.no_rando:
+        entries.update(RANDO_LICENSES)
     # zstd: compiled into tools/bin/wwhd-extract on every platform (pinned source, cmake/Zstd.cmake)
     entries["Zstandard (BSD-3-Clause)"] = zstd_license
     for spec in a.license:
         k, _, v = spec.partition("=")
         entries[k] = v
+    sources = dict(spec.partition("=")[::2] for spec in a.license_source)
+    for k in sources:
+        if k not in entries:
+            sys.exit("--license-source for %s has no matching --license" % k)
     index = ["Third-party software in this package and its license files:\n"]
     for k, v in sorted(entries.items()):
         src = v if os.path.isabs(v) else os.path.join(ROOT, v)
@@ -394,6 +424,8 @@ def main():
         fn = re.sub(r"[^A-Za-z0-9]+", "-", k.split(" (")[0]).strip("-") + ".txt"
         copy(src, os.path.join(licdir, fn))
         index.append("  %-28s %s\n" % (k, fn))
+        if k in sources:
+            index.append("  %-28s %s\n" % ("", sources[k]))
     with open(os.path.join(licdir, "README.txt"), "w") as f:
         f.writelines(index)
     with open(os.path.join(pkg, "VERSION.txt"), "w") as f:

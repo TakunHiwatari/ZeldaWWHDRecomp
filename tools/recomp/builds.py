@@ -210,3 +210,4 @@ def read_hooks(paths, build):
 def hook_files(directory=None):
     d = directory or HERE
     return [os.path.join(d, "hooks.txt")] + sorted(glob.glob(os.path.join(glob.escape(d), "hooks_*.txt")))
+

@@ -32,6 +32,12 @@ if(WWHD_SNAN_COUNT)
   add_compile_definitions(WWHD_SNAN_COUNT=1)
 endif()
 
+# Local diagnostic (not for releases): exact writers of guest memory windows (runtime/src/guest_write_watch.cpp).
+option(WWHD_WRITE_WATCH "log the exact writer of every byte of the WWHD_WW_WINDOWS windows (diagnostic)" OFF)
+if(WWHD_WRITE_WATCH)
+  add_compile_definitions(WWHD_WRITE_WATCH=1)
+endif()
+
 file(GLOB GEN_SOURCES CONFIGURE_DEPENDS ${GEN_DIR}/code_*.c)
 if(NOT GEN_SOURCES)
   message(FATAL_ERROR "no generated code in ${GEN_DIR}; run tools/recomp/recomp.py first")
@@ -43,6 +49,13 @@ endif()
 option(WWHD_BUNDLED_DEPS "build missing dependencies from pinned sources" OFF)
 if(WWHD_BUNDLED_DEPS)
   include(cmake/BundledDependencies.cmake)
+endif()
+
+# the in-app randomizer's command (tools/rando: TWWHD Randomizer 1.2.0) for setup; release builds turn it on.
+# It is a program of its own: the game and its generated code do not change with it.
+option(WWHD_RANDO "build tools/rando's wwhd-rando (setup's randomizer)" OFF)
+if(WWHD_RANDO)
+  add_subdirectory(tools/rando)
 endif()
 
 add_library(gamecode STATIC ${GEN_SOURCES} ${GEN_DIR}/table.c ${GEN_DIR}/imports.c)
@@ -59,16 +72,25 @@ file(GLOB_RECURSE CEMU_SOURCES CONFIGURE_DEPENDS ${CEMU_DIR}/*.cpp)
 list(FILTER CEMU_SOURCES EXCLUDE REGEX "LatteDecompilerEmitMSL[^/]*\\.cpp$")
 add_library(cemu_latte STATIC ${CEMU_SOURCES})
 target_include_directories(cemu_latte PUBLIC ${CMAKE_SOURCE_DIR}/runtime/src ${CEMU_DIR} ${CEMU_DIR}/Cafe ${CMAKE_SOURCE_DIR}/runtime/third_party/metal-cpp
-                                             ${CMAKE_SOURCE_DIR}/runtime/third_party/fmt/include)
+    ${CMAKE_SOURCE_DIR}/runtime/third_party/fmt/include)
 target_compile_options(cemu_latte PRIVATE "SHELL:-include \"${CEMU_DIR}/cemu_shim.h\"")
 target_compile_definitions(cemu_latte PUBLIC ENABLE_VULKAN=1)
 target_compile_options(cemu_latte PRIVATE -w -O2)
+
+# ---- GameCube player models (runtime/src/gcmodel, from GreenNaugahyde/ZeldaWWHDRecompAndroid, MPL-2.0): a player
+# model pack's Link.arc converted onto HD's Link (the mod manager's import); tiling through Cemu's address library
+file(GLOB GCMODEL_SOURCES CONFIGURE_DEPENDS runtime/src/gcmodel/*.cpp)
+# (with the mod manager's player model packages: the import and the conversion thread's work)
+add_library(wwhd_gcmodel STATIC ${GCMODEL_SOURCES} runtime/src/mods/player_model_packages.cpp)
+target_link_libraries(wwhd_gcmodel PUBLIC cemu_latte)
+target_include_directories(wwhd_gcmodel PRIVATE runtime/src)
+target_compile_options(wwhd_gcmodel PRIVATE "SHELL:-include \"${CEMU_DIR}/cemu_shim.h\"" -O2)
 
 # ---- Dear ImGui (MIT, runtime/third_party/imgui, pinned release): the in-game settings overlay
 set(IMGUI_DIR ${CMAKE_SOURCE_DIR}/runtime/third_party/imgui)
 # ImGuizmo (MIT, runtime/third_party/imguizmo, pinned commit): the world editor's move and turn handles
 add_library(imgui STATIC ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
-            ${CMAKE_SOURCE_DIR}/runtime/third_party/imguizmo/ImGuizmo.cpp)
+    ${CMAKE_SOURCE_DIR}/runtime/third_party/imguizmo/ImGuizmo.cpp)
 target_include_directories(imgui PUBLIC ${IMGUI_DIR} ${CMAKE_SOURCE_DIR}/runtime/third_party/imguizmo)
 target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_DEMO_WINDOWS IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
 target_compile_options(imgui PRIVATE -w -O2)
@@ -78,26 +100,26 @@ target_compile_options(imgui PRIVATE -w -O2)
 set(WWHD_VERSION "" CACHE STRING "release version shown in reports and logs (default: from git describe)")
 set(WWHD_BUILD_INFO ${CMAKE_BINARY_DIR}/generated/build_info.cpp)
 add_custom_target(wwhd_build_info
-  COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${WWHD_BUILD_INFO} "-DVERSION=${WWHD_VERSION}"
-          -P ${CMAKE_SOURCE_DIR}/cmake/BuildInfo.cmake
-  BYPRODUCTS ${WWHD_BUILD_INFO}
-  COMMENT "Build info (version, commit)" VERBATIM)
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${WWHD_BUILD_INFO} "-DVERSION=${WWHD_VERSION}"
+    -P ${CMAKE_SOURCE_DIR}/cmake/BuildInfo.cmake
+    BYPRODUCTS ${WWHD_BUILD_INFO}
+    COMMENT "Build info (version, commit)" VERBATIM)
 # ---- the NPC catalogue's recipes (story_npc_catalogue.h): one per place in runtime/assets/npc_catalogue, compiled
 # in; our own words and references into the game only (names and spots come from the player's game files)
 file(GLOB WWHD_NPC_RECIPE_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/runtime/assets/npc_catalogue/*.recipe.json)
 set(WWHD_NPC_CATALOGUE ${CMAKE_BINARY_DIR}/generated/npc_recipes.cpp)
 add_custom_command(OUTPUT ${WWHD_NPC_CATALOGUE}
-  COMMAND ${CMAKE_COMMAND} -DDIR=${CMAKE_SOURCE_DIR}/runtime/assets/npc_catalogue -DOUT=${WWHD_NPC_CATALOGUE}
-          -P ${CMAKE_SOURCE_DIR}/cmake/EmbedNpcRecipes.cmake
-  DEPENDS ${WWHD_NPC_RECIPE_FILES} ${CMAKE_SOURCE_DIR}/cmake/EmbedNpcRecipes.cmake
-  COMMENT "NPC catalogue recipes" VERBATIM)
+    COMMAND ${CMAKE_COMMAND} -DDIR=${CMAKE_SOURCE_DIR}/runtime/assets/npc_catalogue -DOUT=${WWHD_NPC_CATALOGUE}
+    -P ${CMAKE_SOURCE_DIR}/cmake/EmbedNpcRecipes.cmake
+    DEPENDS ${WWHD_NPC_RECIPE_FILES} ${CMAKE_SOURCE_DIR}/cmake/EmbedNpcRecipes.cmake
+    COMMENT "NPC catalogue recipes" VERBATIM)
 # ---- the game objects catalogue's recipes (story_game_objects_catalogue.h): one per group in
 # runtime/assets/game_objects, written as an include when cmake configures (and again when a recipe
 # changes), so every target that includes the catalogue header has it; references into the game only
 file(GLOB WWHD_GAME_OBJECT_RECIPE_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/runtime/assets/game_objects/*.recipe.json)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${WWHD_GAME_OBJECT_RECIPE_FILES} ${CMAKE_SOURCE_DIR}/cmake/EmbedGameObjectRecipes.cmake)
 execute_process(COMMAND ${CMAKE_COMMAND} -DDIR=${CMAKE_SOURCE_DIR}/runtime/assets/game_objects -DOUT=${CMAKE_BINARY_DIR}/generated/game_object_recipes.inc
-                        -P ${CMAKE_SOURCE_DIR}/cmake/EmbedGameObjectRecipes.cmake RESULT_VARIABLE WWHD_GAME_OBJECT_RECIPES_RESULT)
+    -P ${CMAKE_SOURCE_DIR}/cmake/EmbedGameObjectRecipes.cmake RESULT_VARIABLE WWHD_GAME_OBJECT_RECIPES_RESULT)
 if(NOT WWHD_GAME_OBJECT_RECIPES_RESULT EQUAL 0)
   message(FATAL_ERROR "game object recipes: ${WWHD_GAME_OBJECT_RECIPES_RESULT}")
 endif()
@@ -106,7 +128,7 @@ endif()
 file(GLOB WWHD_GAME_PIECE_RECIPE_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/runtime/assets/game_pieces/*.recipe.json)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${WWHD_GAME_PIECE_RECIPE_FILES} ${CMAKE_SOURCE_DIR}/cmake/EmbedGamePieceRecipes.cmake)
 execute_process(COMMAND ${CMAKE_COMMAND} -DDIR=${CMAKE_SOURCE_DIR}/runtime/assets/game_pieces -DOUT=${CMAKE_BINARY_DIR}/generated/game_piece_recipes.inc
-                        -P ${CMAKE_SOURCE_DIR}/cmake/EmbedGamePieceRecipes.cmake RESULT_VARIABLE WWHD_GAME_PIECE_RECIPES_RESULT)
+    -P ${CMAKE_SOURCE_DIR}/cmake/EmbedGamePieceRecipes.cmake RESULT_VARIABLE WWHD_GAME_PIECE_RECIPES_RESULT)
 if(NOT WWHD_GAME_PIECE_RECIPES_RESULT EQUAL 0)
   message(FATAL_ERROR "game piece recipes: ${WWHD_GAME_PIECE_RECIPES_RESULT}")
 endif()
@@ -120,7 +142,8 @@ set_property(DIRECTORY APPEND PROPERTY INCLUDE_DIRECTORIES ${CMAKE_BINARY_DIR}/g
 # GX2 sources are compiled into the executable (not a static library) so their
 # strong HLE definitions replace the generated weak import stubs.
 file(GLOB RUNTIME_SOURCES CONFIGURE_DEPENDS runtime/src/*.cpp runtime/src/*.c runtime/src/hle/*.cpp runtime/src/mods/*.cpp runtime/src/motion/*.cpp
-                                            runtime/src/overlay/*.cpp runtime/src/editor/*.cpp)
+    runtime/src/overlay/*.cpp runtime/src/editor/*.cpp)
+list(REMOVE_ITEM RUNTIME_SOURCES ${CMAKE_SOURCE_DIR}/runtime/src/mods/player_model_packages.cpp)  # (in wwhd_gcmodel)
 # the world editor's MCP interface for Claude and other tool clients (runtime/src/editor/mcp.h): only in the
 # --editor launch mode of desktop builds, off until turned on in Settings -> Editor
 option(WWHD_EDITOR_MCP "world editor: the MCP interface for tool clients (localhost, token, off by default)" ON)
@@ -133,10 +156,10 @@ list(APPEND RUNTIME_SOURCES ${WWHD_NPC_CATALOGUE})
 # the Delivery Bag's extra pages: their layout description (tools/story_mods/make_bag_page_layout.py), compiled in
 set(WWHD_STORY_BAG_LAYOUT ${CMAKE_BINARY_DIR}/generated/story_bag_layout.cpp)
 add_custom_command(OUTPUT ${WWHD_STORY_BAG_LAYOUT}
-  COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_SOURCE_DIR}/runtime/assets/story_bag/StoryBag_00.json -DOUT=${WWHD_STORY_BAG_LAYOUT}
-          -DSYMBOL=wwhd_story_bag_layout -P ${CMAKE_SOURCE_DIR}/cmake/EmbedBytes.cmake
-  DEPENDS ${CMAKE_SOURCE_DIR}/runtime/assets/story_bag/StoryBag_00.json ${CMAKE_SOURCE_DIR}/cmake/EmbedBytes.cmake
-  COMMENT "Delivery Bag page layout" VERBATIM)
+    COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_SOURCE_DIR}/runtime/assets/story_bag/StoryBag_00.json -DOUT=${WWHD_STORY_BAG_LAYOUT}
+    -DSYMBOL=wwhd_story_bag_layout -P ${CMAKE_SOURCE_DIR}/cmake/EmbedBytes.cmake
+    DEPENDS ${CMAKE_SOURCE_DIR}/runtime/assets/story_bag/StoryBag_00.json ${CMAKE_SOURCE_DIR}/cmake/EmbedBytes.cmake
+    COMMENT "Delivery Bag page layout" VERBATIM)
 list(APPEND RUNTIME_SOURCES ${WWHD_STORY_BAG_LAYOUT})
 list(APPEND RUNTIME_SOURCES runtime/src/platform/touch_pad.cpp runtime/src/platform/touch_options.cpp)  # Android on-screen controls (no-op elsewhere; the options also feed the swipe camera)
 if(ANDROID)
@@ -166,13 +189,14 @@ if(NOT TARGET SDL3::SDL3)
   find_package(SDL3 CONFIG REQUIRED)
 endif()
 list(APPEND GFX_SOURCES runtime/src/platform/input_sdl.cpp runtime/src/platform/mouse_sdl.cpp runtime/src/platform/display_rate.cpp
-                        runtime/src/platform/mic_sdl.cpp)
+    runtime/src/platform/mic_sdl.cpp)
 set_source_files_properties(${GX2_SOURCES} ${GFX_SOURCES} PROPERTIES COMPILE_OPTIONS "-include;${CEMU_DIR}/cemu_shim.h")
 set_source_files_properties(runtime/src/gfx/vulkan/pipeline_recipe.cpp PROPERTIES COMPILE_OPTIONS "")
 set_source_files_properties(runtime/src/gfx/vulkan/pass_cache.cpp PROPERTIES COMPILE_OPTIONS "")
 set_source_files_properties(runtime/src/gfx/vulkan/pipeline_demand.cpp PROPERTIES COMPILE_OPTIONS "")
 set_source_files_properties(runtime/src/gfx/vulkan/shader_translation.cpp
     runtime/src/gfx/vulkan/shader_compiler.cpp
+    runtime/src/gfx/vulkan/compile_journal.cpp
     runtime/src/gfx/vulkan/deferred_commands.cpp
     runtime/src/gfx/vulkan/pod_commands.cpp
     runtime/src/gfx/vulkan/record_worker.cpp
@@ -213,7 +237,7 @@ foreach(t wwhd cemu_latte imgui)
     target_compile_options(${t} PRIVATE -fprofile-generate=${WWHD_RUNTIME_PGO_DIR})
   elseif(WWHD_RUNTIME_PGO)
     target_compile_options(${t} PRIVATE -fprofile-use=${WWHD_RUNTIME_PGO} -Wno-profile-instr-unprofiled
-                                        -Wno-profile-instr-out-of-date -Wno-backend-plugin)
+        -Wno-profile-instr-out-of-date -Wno-backend-plugin)
   endif()
 endforeach()
 if(WWHD_RUNTIME_LTO STREQUAL "thin")
@@ -249,7 +273,7 @@ if(NOT ANDROID)
   target_include_directories(wwhd PRIVATE ${WWHD_CURL_INCLUDE})
   target_link_libraries(wwhd PRIVATE ${CMAKE_DL_LIBS})
 endif()
-target_link_libraries(wwhd PRIVATE gamecode cemu_latte imgui ZLIB::ZLIB Threads::Threads)
+target_link_libraries(wwhd PRIVATE gamecode cemu_latte wwhd_gcmodel imgui ZLIB::ZLIB Threads::Threads)
 if(ANDROID)
   target_link_libraries(wwhd PRIVATE log android nativewindow)
   option(WWHD_QUEST_THEATER "Build the Quest OpenXR presentation host (inactive on other devices)" ON)
@@ -265,7 +289,7 @@ endif()
 include(cmake/PipelineRuntimeIdentity.cmake)
 wwhd_pipeline_runtime_identity("${CMAKE_SOURCE_DIR}" WWHD_PIPELINE_RUNTIME_ID)
 set_property(SOURCE runtime/src/gfx/vulkan/backend.cpp APPEND PROPERTY
-  COMPILE_DEFINITIONS "WWHD_PIPELINE_RUNTIME_ID=\"${WWHD_PIPELINE_RUNTIME_ID}\"")
+    COMPILE_DEFINITIONS "WWHD_PIPELINE_RUNTIME_ID=\"${WWHD_PIPELINE_RUNTIME_ID}\"")
 # VK_NO_PROTOTYPES: the renderer loads every Vulkan function at run time (gfx/vulkan/loader.h), so the
 # executable starts without a Vulkan loader or with an older one, and can say what is missing
 target_compile_definitions(wwhd PRIVATE WWHD_HAS_VULKAN=1 VK_NO_PROTOTYPES)
@@ -274,6 +298,7 @@ target_compile_definitions(wwhd PRIVATE WWHD_HAS_VULKAN=1 VK_NO_PROTOTYPES)
 target_include_directories(wwhd SYSTEM PRIVATE $<TARGET_PROPERTY:Vulkan::Vulkan,INTERFACE_INCLUDE_DIRECTORIES>)
 target_link_libraries(wwhd PRIVATE glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits)
 target_compile_definitions(wwhd PRIVATE WWHD_SDL_HOST=1)
+target_sources(wwhd PRIVATE runtime/src/platform/wayland_startup.cpp)
 target_link_libraries(wwhd PRIVATE SDL3::SDL3)
 if(TARGET lz4_static)
   target_link_libraries(wwhd PRIVATE lz4_static)
@@ -291,6 +316,16 @@ if(WWHD_SETUP_GUI)
 endif()
 
 # recomp mod-manager preferences and catalogue (standalone host stubs)
+# GameCube player models: the converter on synthetic files (runtime/tools/gcmodel_synth.h)
+add_executable(gcmodel_test runtime/tools/gcmodel_test.cpp)
+target_include_directories(gcmodel_test PRIVATE runtime/src runtime/tools)
+target_link_libraries(gcmodel_test PRIVATE wwhd_gcmodel)
+target_compile_options(gcmodel_test PRIVATE -UNDEBUG "SHELL:-include \"${CEMU_DIR}/cemu_shim.h\"")
+add_test(NAME gcmodel COMMAND gcmodel_test)
+add_executable(gcmodel_tool runtime/tools/gcmodel_tool.cpp)
+target_include_directories(gcmodel_tool PRIVATE runtime/src runtime/tools)
+target_link_libraries(gcmodel_tool PRIVATE wwhd_gcmodel)
+
 add_executable(mod_manager_test runtime/tools/mod_manager_test.cpp runtime/src/mods/manager.cpp runtime/src/mods/traversal_settings.cpp)
 target_include_directories(mod_manager_test PRIVATE runtime/src)
 target_compile_options(mod_manager_test PRIVATE -UNDEBUG)
@@ -299,12 +334,12 @@ target_compile_options(mod_manager_test PRIVATE -UNDEBUG)
 add_library(mod_fixture MODULE runtime/tools/mod_fixture.cpp)
 target_include_directories(mod_fixture PRIVATE runtime/include)
 add_executable(mod_package_test runtime/tools/mod_package_test.cpp runtime/src/mods/required.cpp runtime/src/mods/manager.cpp runtime/src/mods/traversal_settings.cpp runtime/src/mods/packages.cpp ${WWHD_NPC_CATALOGUE} runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp runtime/src/mods/content.cpp runtime/src/mods/cemu_pack.cpp runtime/src/guest_addr_identity.c)
-target_include_directories(mod_package_test PRIVATE runtime/src runtime/include)
+target_include_directories(mod_package_test PRIVATE runtime/src runtime/include runtime/tools)
 target_compile_options(mod_package_test PRIVATE -UNDEBUG)
-target_link_libraries(mod_package_test PRIVATE ZLIB::ZLIB Threads::Threads ${CMAKE_DL_LIBS})
+target_link_libraries(mod_package_test PRIVATE wwhd_gcmodel ZLIB::ZLIB Threads::Threads ${CMAKE_DL_LIBS})
 # World editor command layer (runtime/src/editor): commands, warp list, test-mode record reset, saving.
 add_executable(editor_test runtime/tools/editor_test.cpp runtime/src/editor/commands.cpp runtime/src/editor/commands_build.cpp runtime/src/editor/model_import.cpp runtime/src/editor/commands_game_objects.cpp runtime/src/editor/commands_game_pieces.cpp runtime/src/editor/commands_stages.cpp runtime/src/editor/stage_files.cpp
-                           runtime/src/editor/commands_quest.cpp runtime/src/editor/commands_story.cpp runtime/src/editor/quests.cpp runtime/src/editor/commands_scene.cpp runtime/src/editor/demo_names.cpp runtime/src/editor/commands_route.cpp runtime/src/editor/commands_paths.cpp runtime/src/editor/commands_water.cpp runtime/src/editor/water.cpp runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp runtime/src/mods/story_native_scene_coverage.cpp ${WWHD_NPC_CATALOGUE})
+    runtime/src/editor/commands_quest.cpp runtime/src/editor/commands_story.cpp runtime/src/editor/quests.cpp runtime/src/editor/commands_scene.cpp runtime/src/editor/demo_names.cpp runtime/src/editor/commands_route.cpp runtime/src/editor/commands_paths.cpp runtime/src/editor/commands_water.cpp runtime/src/editor/water.cpp runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp runtime/src/mods/story_native_scene_coverage.cpp ${WWHD_NPC_CATALOGUE})
 target_include_directories(editor_test PRIVATE runtime/src)
 target_compile_options(editor_test PRIVATE -UNDEBUG)
 add_test(NAME editor COMMAND editor_test "${CMAKE_SOURCE_DIR}/examples/guest-mods")
@@ -324,8 +359,8 @@ add_test(NAME editor_model_import COMMAND editor_model_import_test)
 # World editor MCP interface (runtime/src/editor/mcp.h): HTTP parsing, JSON-RPC, tools, token, Host / Origin,
 # size limit, confirm and path rules, and the loopback listener
 add_executable(editor_mcp_test runtime/tools/editor_mcp_test.cpp runtime/src/editor/mcp.cpp runtime/src/editor/mcp_server.cpp
-               runtime/src/editor/commands.cpp runtime/src/editor/commands_build.cpp runtime/src/editor/model_import.cpp runtime/src/editor/commands_game_objects.cpp runtime/src/editor/commands_game_pieces.cpp runtime/src/editor/commands_stages.cpp runtime/src/editor/stage_files.cpp
-               runtime/src/editor/commands_quest.cpp runtime/src/editor/commands_story.cpp runtime/src/editor/quests.cpp runtime/src/editor/commands_scene.cpp runtime/src/editor/demo_names.cpp runtime/src/editor/commands_route.cpp runtime/src/editor/commands_paths.cpp runtime/src/editor/commands_water.cpp runtime/src/editor/water.cpp runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp runtime/src/mods/story_native_scene_coverage.cpp ${WWHD_NPC_CATALOGUE})
+    runtime/src/editor/commands.cpp runtime/src/editor/commands_build.cpp runtime/src/editor/model_import.cpp runtime/src/editor/commands_game_objects.cpp runtime/src/editor/commands_game_pieces.cpp runtime/src/editor/commands_stages.cpp runtime/src/editor/stage_files.cpp
+    runtime/src/editor/commands_quest.cpp runtime/src/editor/commands_story.cpp runtime/src/editor/quests.cpp runtime/src/editor/commands_scene.cpp runtime/src/editor/demo_names.cpp runtime/src/editor/commands_route.cpp runtime/src/editor/commands_paths.cpp runtime/src/editor/commands_water.cpp runtime/src/editor/water.cpp runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp runtime/src/mods/story_native_scene_coverage.cpp ${WWHD_NPC_CATALOGUE})
 target_include_directories(editor_mcp_test PRIVATE runtime/src)
 target_compile_options(editor_mcp_test PRIVATE -UNDEBUG)
 # bounds-checked standard containers in this test (libc++ and libstdc++): an index past the end fails on every
@@ -335,47 +370,47 @@ target_link_libraries(editor_mcp_test PRIVATE Threads::Threads)
 add_test(NAME editor_mcp COMMAND editor_mcp_test)
 # The quest editor (runtime/src/editor/quests.cpp, commands_quest.cpp): graph, steps, start-at-step, flags, search, copy and paste.
 add_executable(editor_quest_test runtime/tools/editor_quest_test.cpp runtime/src/editor/commands.cpp runtime/src/editor/commands_build.cpp runtime/src/editor/model_import.cpp runtime/src/editor/commands_game_objects.cpp runtime/src/editor/commands_game_pieces.cpp runtime/src/editor/commands_stages.cpp
-                                 runtime/src/editor/stage_files.cpp runtime/src/editor/commands_quest.cpp runtime/src/editor/commands_story.cpp runtime/src/editor/quests.cpp runtime/src/editor/commands_scene.cpp runtime/src/editor/demo_names.cpp runtime/src/editor/commands_route.cpp runtime/src/editor/commands_paths.cpp runtime/src/editor/commands_water.cpp runtime/src/editor/water.cpp runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp runtime/src/mods/story_native_scene_coverage.cpp ${WWHD_NPC_CATALOGUE})
+    runtime/src/editor/stage_files.cpp runtime/src/editor/commands_quest.cpp runtime/src/editor/commands_story.cpp runtime/src/editor/quests.cpp runtime/src/editor/commands_scene.cpp runtime/src/editor/demo_names.cpp runtime/src/editor/commands_route.cpp runtime/src/editor/commands_paths.cpp runtime/src/editor/commands_water.cpp runtime/src/editor/water.cpp runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp runtime/src/mods/story_native_scene_coverage.cpp ${WWHD_NPC_CATALOGUE})
 target_include_directories(editor_quest_test PRIVATE runtime/src)
 target_compile_options(editor_quest_test PRIVATE -UNDEBUG)
 add_test(NAME editor_quests COMMAND editor_quest_test)
 # Letters on their own, treasure charts and items (runtime/src/editor/commands_story.cpp): add, set, remove and
 # list with undo, the validator's refusals, removing what is still used, icons, search and the quest graph.
 add_executable(editor_story_test runtime/tools/editor_story_test.cpp runtime/src/editor/commands.cpp runtime/src/editor/commands_build.cpp runtime/src/editor/model_import.cpp runtime/src/editor/commands_game_objects.cpp runtime/src/editor/commands_game_pieces.cpp runtime/src/editor/commands_stages.cpp
-                                 runtime/src/editor/stage_files.cpp runtime/src/editor/commands_quest.cpp runtime/src/editor/commands_story.cpp runtime/src/editor/quests.cpp
-                                 runtime/src/editor/commands_scene.cpp runtime/src/editor/demo_names.cpp runtime/src/editor/commands_route.cpp runtime/src/editor/commands_paths.cpp runtime/src/editor/commands_water.cpp runtime/src/editor/water.cpp runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp runtime/src/mods/story_native_scene_coverage.cpp ${WWHD_NPC_CATALOGUE})
+    runtime/src/editor/stage_files.cpp runtime/src/editor/commands_quest.cpp runtime/src/editor/commands_story.cpp runtime/src/editor/quests.cpp
+    runtime/src/editor/commands_scene.cpp runtime/src/editor/demo_names.cpp runtime/src/editor/commands_route.cpp runtime/src/editor/commands_paths.cpp runtime/src/editor/commands_water.cpp runtime/src/editor/water.cpp runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp runtime/src/mods/story_native_scene_coverage.cpp ${WWHD_NPC_CATALOGUE})
 target_include_directories(editor_story_test PRIVATE runtime/src)
 target_compile_options(editor_story_test PRIVATE -UNDEBUG)
 add_test(NAME editor_story COMMAND editor_story_test)
 # A new, empty mod from the editor (new_mod): ids, duplicates, registration, opening, saving and exporting,
 # and nothing outside the new package folder changes.
 add_executable(editor_new_mod_test runtime/tools/editor_new_mod_test.cpp runtime/src/editor/commands.cpp runtime/src/editor/commands_build.cpp runtime/src/editor/model_import.cpp runtime/src/editor/commands_game_objects.cpp runtime/src/editor/commands_game_pieces.cpp runtime/src/editor/commands_stages.cpp
-                                   runtime/src/editor/stage_files.cpp runtime/src/editor/commands_quest.cpp runtime/src/editor/commands_story.cpp runtime/src/editor/quests.cpp
-                                   runtime/src/editor/commands_scene.cpp runtime/src/editor/demo_names.cpp runtime/src/editor/commands_route.cpp runtime/src/editor/commands_paths.cpp runtime/src/editor/commands_water.cpp runtime/src/editor/water.cpp runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp runtime/src/mods/story_native_scene_coverage.cpp ${WWHD_NPC_CATALOGUE})
+    runtime/src/editor/stage_files.cpp runtime/src/editor/commands_quest.cpp runtime/src/editor/commands_story.cpp runtime/src/editor/quests.cpp
+    runtime/src/editor/commands_scene.cpp runtime/src/editor/demo_names.cpp runtime/src/editor/commands_route.cpp runtime/src/editor/commands_paths.cpp runtime/src/editor/commands_water.cpp runtime/src/editor/water.cpp runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp runtime/src/mods/story_native_scene_coverage.cpp ${WWHD_NPC_CATALOGUE})
 target_include_directories(editor_new_mod_test PRIVATE runtime/src)
 target_compile_options(editor_new_mod_test PRIVATE -UNDEBUG)
 add_test(NAME editor_new_mod COMMAND editor_new_mod_test)
 # The game's own villagers in the editor: the NPC catalogue's mapping of a loaded resident, list_villagers,
 # pick_villager and add_villager_talk (a new quest, a new step, a step's talk; one undo step each).
 add_executable(editor_villager_test runtime/tools/editor_villager_test.cpp runtime/src/editor/commands.cpp runtime/src/editor/commands_build.cpp runtime/src/editor/model_import.cpp runtime/src/editor/commands_game_objects.cpp runtime/src/editor/commands_game_pieces.cpp runtime/src/editor/commands_stages.cpp
-                                    runtime/src/editor/stage_files.cpp runtime/src/editor/commands_quest.cpp runtime/src/editor/commands_story.cpp runtime/src/editor/quests.cpp
-                                    runtime/src/editor/commands_scene.cpp runtime/src/editor/demo_names.cpp runtime/src/editor/commands_route.cpp runtime/src/editor/commands_paths.cpp runtime/src/editor/commands_water.cpp runtime/src/editor/water.cpp runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp runtime/src/mods/story_native_scene_coverage.cpp ${WWHD_NPC_CATALOGUE})
+    runtime/src/editor/stage_files.cpp runtime/src/editor/commands_quest.cpp runtime/src/editor/commands_story.cpp runtime/src/editor/quests.cpp
+    runtime/src/editor/commands_scene.cpp runtime/src/editor/demo_names.cpp runtime/src/editor/commands_route.cpp runtime/src/editor/commands_paths.cpp runtime/src/editor/commands_water.cpp runtime/src/editor/water.cpp runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp runtime/src/mods/story_native_scene_coverage.cpp ${WWHD_NPC_CATALOGUE})
 target_include_directories(editor_villager_test PRIVATE runtime/src)
 target_compile_options(editor_villager_test PRIVATE -UNDEBUG)
 add_test(NAME editor_villagers COMMAND editor_villager_test)
 # The story tables while the game runs (story_reload.h, Session::apply_story): saved step numbers after an
 # edit, item changes that wait for a restart, and that story changes, undo and redo hand the game that mod's manifest.
 add_executable(editor_live_story_test runtime/tools/editor_live_story_test.cpp runtime/src/editor/commands.cpp runtime/src/editor/commands_build.cpp runtime/src/editor/model_import.cpp runtime/src/editor/commands_game_objects.cpp runtime/src/editor/commands_game_pieces.cpp runtime/src/editor/commands_stages.cpp
-                                      runtime/src/editor/stage_files.cpp runtime/src/editor/commands_quest.cpp runtime/src/editor/commands_story.cpp runtime/src/editor/quests.cpp
-                                      runtime/src/editor/commands_scene.cpp runtime/src/editor/demo_names.cpp runtime/src/editor/commands_route.cpp runtime/src/editor/commands_paths.cpp runtime/src/editor/commands_water.cpp runtime/src/editor/water.cpp runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp runtime/src/mods/story_native_scene_coverage.cpp ${WWHD_NPC_CATALOGUE})
+    runtime/src/editor/stage_files.cpp runtime/src/editor/commands_quest.cpp runtime/src/editor/commands_story.cpp runtime/src/editor/quests.cpp
+    runtime/src/editor/commands_scene.cpp runtime/src/editor/demo_names.cpp runtime/src/editor/commands_route.cpp runtime/src/editor/commands_paths.cpp runtime/src/editor/commands_water.cpp runtime/src/editor/water.cpp runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp runtime/src/mods/story_native_scene_coverage.cpp ${WWHD_NPC_CATALOGUE})
 target_include_directories(editor_live_story_test PRIVATE runtime/src)
 target_compile_options(editor_live_story_test PRIVATE -UNDEBUG)
 add_test(NAME editor_live_story COMMAND editor_live_story_test)
 # The scene editor (runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp, commands_scene.cpp): steps, camera keys, timeline and retiming, choices,
 # walking paths, triggers, the native version, previews, copy and paste, and a handle drag as one undo step.
 add_executable(editor_scene_test runtime/tools/editor_scene_test.cpp runtime/src/editor/commands.cpp runtime/src/editor/commands_build.cpp runtime/src/editor/model_import.cpp runtime/src/editor/commands_game_objects.cpp runtime/src/editor/commands_game_pieces.cpp runtime/src/editor/commands_stages.cpp
-                                 runtime/src/editor/stage_files.cpp runtime/src/editor/commands_quest.cpp runtime/src/editor/commands_story.cpp runtime/src/editor/quests.cpp
-                                 runtime/src/editor/commands_scene.cpp runtime/src/editor/demo_names.cpp runtime/src/editor/commands_route.cpp runtime/src/editor/commands_paths.cpp runtime/src/editor/commands_water.cpp runtime/src/editor/water.cpp runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp runtime/src/mods/story_native_scene_coverage.cpp ${WWHD_NPC_CATALOGUE})
+    runtime/src/editor/stage_files.cpp runtime/src/editor/commands_quest.cpp runtime/src/editor/commands_story.cpp runtime/src/editor/quests.cpp
+    runtime/src/editor/commands_scene.cpp runtime/src/editor/demo_names.cpp runtime/src/editor/commands_route.cpp runtime/src/editor/commands_paths.cpp runtime/src/editor/commands_water.cpp runtime/src/editor/water.cpp runtime/src/editor/scenes.cpp runtime/src/editor/demo_tracks.cpp runtime/src/mods/story_native_scene_coverage.cpp ${WWHD_NPC_CATALOGUE})
 target_include_directories(editor_scene_test PRIVATE runtime/src)
 target_compile_options(editor_scene_test PRIVATE -UNDEBUG)
 add_test(NAME editor_scenes COMMAND editor_scene_test "${CMAKE_SOURCE_DIR}/docs/mod-editor.md")
@@ -386,13 +421,13 @@ target_link_libraries(guest_png_test PRIVATE ZLIB::ZLIB)
 add_test(NAME guest_png COMMAND guest_png_test "${CMAKE_SOURCE_DIR}/examples/guest-mods")
 
 # Synthetic integration tests call the real guest filesystem HLE handlers.
-add_executable(mod_content_fs_test runtime/tools/mod_content_fs_test.cpp runtime/src/hle/fs.cpp runtime/src/hle/os_time.cpp runtime/src/mods/mod_stages_files.cpp runtime/src/mods/actor_model_cache.cpp runtime/tools/fs_story_stub.cpp runtime/src/mods/story_mail.cpp runtime/src/mods/story_store.cpp runtime/src/mods/content.cpp runtime/src/mods/mod_archive.cpp runtime/src/game_languages.cpp runtime/src/guest_addr_identity.c)
+add_executable(mod_content_fs_test runtime/tools/mod_content_fs_test.cpp runtime/src/hle/fs.cpp runtime/src/hle/os_time.cpp runtime/src/mods/save_folder.cpp runtime/src/mods/mod_stages_files.cpp runtime/src/mods/actor_model_cache.cpp runtime/tools/fs_story_stub.cpp runtime/src/mods/story_mail.cpp runtime/src/mods/story_store.cpp runtime/src/mods/long_name.cpp runtime/src/mods/content.cpp runtime/src/mods/mod_archive.cpp runtime/src/game_languages.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(mod_content_fs_test PRIVATE runtime/src runtime/include)
 target_compile_options(mod_content_fs_test PRIVATE -UNDEBUG)
 target_link_libraries(mod_content_fs_test PRIVATE ZLIB::ZLIB Threads::Threads)
 
 # language sources: synthetic European/Japanese packs read through the guest file system (game_languages.h)
-add_executable(language_source_test runtime/tools/language_source_test.cpp runtime/src/hle/fs.cpp runtime/src/hle/os_time.cpp runtime/src/mods/mod_stages_files.cpp runtime/src/mods/actor_model_cache.cpp runtime/tools/fs_story_stub.cpp runtime/src/mods/story_mail.cpp runtime/src/mods/story_store.cpp runtime/src/mods/content.cpp runtime/src/mods/mod_archive.cpp runtime/src/game_languages.cpp runtime/src/guest_addr_identity.c)
+add_executable(language_source_test runtime/tools/language_source_test.cpp runtime/src/hle/fs.cpp runtime/src/hle/os_time.cpp runtime/src/mods/save_folder.cpp runtime/src/mods/mod_stages_files.cpp runtime/src/mods/actor_model_cache.cpp runtime/tools/fs_story_stub.cpp runtime/src/mods/story_mail.cpp runtime/src/mods/story_store.cpp runtime/src/mods/long_name.cpp runtime/src/mods/content.cpp runtime/src/mods/mod_archive.cpp runtime/src/game_languages.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(language_source_test PRIVATE runtime/src runtime/include)
 target_compile_options(language_source_test PRIVATE -UNDEBUG)
 target_link_libraries(language_source_test PRIVATE ZLIB::ZLIB Threads::Threads)
@@ -414,13 +449,14 @@ target_include_directories(report_header_test PRIVATE runtime/src)
 target_compile_options(report_header_test PRIVATE -UNDEBUG)
 add_dependencies(report_header_test wwhd_build_info)
 
-foreach(test register_blocks scheduler_tick full_state_header sky_frame)
+foreach(test register_blocks scheduler_tick full_state_header sky_frame rendezvous)
   add_executable(${test}_test runtime/tools/${test}_test.cpp)
   target_include_directories(${test}_test PRIVATE runtime/src)
   target_compile_options(${test}_test PRIVATE -UNDEBUG)
 endforeach()
 
 target_link_libraries(scheduler_tick_test PRIVATE Threads::Threads)
+target_link_libraries(rendezvous_test PRIVATE Threads::Threads)
 
 add_executable(savestate_native_gate_test runtime/tools/savestate_native_gate_test.cpp runtime/src/savestate_native_gate.cpp)
 target_include_directories(savestate_native_gate_test PRIVATE runtime/src runtime/include)
@@ -467,6 +503,10 @@ target_include_directories(sampler_lod_bias_test PRIVATE runtime/src)
 target_link_libraries(sampler_lod_bias_test PRIVATE cemu_latte)
 target_compile_options(sampler_lod_bias_test PRIVATE -UNDEBUG "SHELL:-include \"${CEMU_DIR}/cemu_shim.h\"")
 add_test(NAME sampler_lod_bias COMMAND sampler_lod_bias_test)
+
+add_executable(gamepad_backdrop_test runtime/tools/gamepad_backdrop_test.cpp)
+target_compile_options(gamepad_backdrop_test PRIVATE -UNDEBUG)
+add_test(NAME gamepad_backdrop COMMAND gamepad_backdrop_test)
 
 add_executable(depth_peek_test runtime/tools/depth_peek_test.cpp)
 target_include_directories(depth_peek_test PRIVATE runtime/src)
@@ -536,7 +576,7 @@ add_test(NAME game_settings_page COMMAND game_settings_page_test)
 # the port's layout writer (runtime/src/mods/lyt_build.cpp); tools/story_mods/test_lyt.py compares its
 # output with the reference generator's
 add_executable(lyt_build_test runtime/tools/lyt_build_test.cpp runtime/src/mods/lyt_build.cpp runtime/src/mods/guest_png.cpp
-               runtime/src/mods/mod_archive.cpp)
+    runtime/src/mods/mod_archive.cpp)
 target_include_directories(lyt_build_test PRIVATE runtime/include runtime/src runtime/src/mods)
 target_compile_options(lyt_build_test PRIVATE -UNDEBUG)
 target_link_libraries(lyt_build_test PRIVATE ZLIB::ZLIB)
@@ -544,14 +584,48 @@ add_test(NAME lyt_build COMMAND lyt_build_test)
 # the extended item icon archive (runtime/src/mods/item_icons.cpp); test_lyt.py compares it with
 # tools/story_mods/lyt/item_icons.py
 add_executable(item_icons_test runtime/tools/item_icons_test.cpp runtime/src/mods/item_icons.cpp runtime/src/mods/lyt_build.cpp
-               runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp)
+    runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp)
 target_include_directories(item_icons_test PRIVATE runtime/include runtime/src runtime/src/mods)
 target_compile_options(item_icons_test PRIVATE -UNDEBUG)
 target_link_libraries(item_icons_test PRIVATE ZLIB::ZLIB)
 add_test(NAME item_icons COMMAND item_icons_test)
+# Link pose icons on the touch buttons (runtime/src/mods/link_poses.cpp, controls plan P8): the pose table,
+# the rasteriser and the outline; with WWHD_GAME_DIR set it also renders every pose from the player's files
+add_executable(link_poses_test runtime/tools/link_poses_test.cpp runtime/src/mods/link_poses.cpp runtime/src/mods/game_layouts.cpp
+    runtime/src/mods/item_icons.cpp runtime/src/mods/lyt_build.cpp runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp)
+target_include_directories(link_poses_test PRIVATE runtime/include runtime/src runtime/src/mods)
+target_compile_options(link_poses_test PRIVATE -UNDEBUG)
+target_link_libraries(link_poses_test PRIVATE ZLIB::ZLIB)
+add_test(NAME link_poses COMMAND link_poses_test)
+# Game progress (runtime/src/mods/game_progress.h): the count of a save in ten parts, on byte images built in the
+# test; WWHD_PROGRESS_SAVES=<cking.sav,...> also prints the count of real Quest Logs
+add_executable(game_progress_test runtime/tools/game_progress_test.cpp)
+target_include_directories(game_progress_test PRIVATE runtime/src)
+target_compile_options(game_progress_test PRIVATE -UNDEBUG)
+add_test(NAME game_progress COMMAND game_progress_test)
+# the Game progress page (game_progress_page.h) and its names (game_progress_names.h)
+add_executable(game_progress_page_test runtime/tools/game_progress_page_test.cpp)
+target_include_directories(game_progress_page_test PRIVATE runtime/include runtime/src runtime/src/mods)
+target_compile_options(game_progress_page_test PRIVATE -UNDEBUG)
+add_test(NAME game_progress_page COMMAND game_progress_page_test)
+# Achievements (achievements_goals.h, achievements_store.h): the goals, the record, the two-read rule, the pause;
+# WWHD_PROGRESS_SAVES=<cking.sav,...> prints the goals real Quest Logs meet
+add_executable(achievements_test runtime/tools/achievements_test.cpp)
+target_include_directories(achievements_test PRIVATE runtime/src runtime/src/mods)
+target_compile_options(achievements_test PRIVATE -UNDEBUG)
+add_test(NAME achievements COMMAND achievements_test)
+add_executable(achievements_page_test runtime/tools/achievements_page_test.cpp)
+target_include_directories(achievements_page_test PRIVATE runtime/include runtime/src runtime/src/mods)
+target_compile_options(achievements_page_test PRIVATE -UNDEBUG)
+add_test(NAME achievements_page COMMAND achievements_page_test)
+# the sound archive reader (nw_sound_archive.h: the Achievements fanfare); WWHD_GAME_DIR reads the real one
+add_executable(nw_sound_archive_test runtime/tools/nw_sound_archive_test.cpp)
+target_include_directories(nw_sound_archive_test PRIVATE runtime/src)
+target_compile_options(nw_sound_archive_test PRIVATE -UNDEBUG)
+add_test(NAME nw_sound_archive COMMAND nw_sound_archive_test)
 # the world editor's live item icons (#270): spare frames, and the textures written into the game's archive
 add_executable(item_icons_live_test runtime/tools/item_icons_live_test.cpp runtime/src/mods/item_icons.cpp runtime/src/mods/item_icons_game.cpp
-               runtime/src/mods/lyt_build.cpp runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp runtime/src/guest_addr_identity.c)
+    runtime/src/mods/lyt_build.cpp runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(item_icons_live_test PRIVATE runtime/include runtime/src runtime/src/mods)
 target_compile_options(item_icons_live_test PRIVATE -UNDEBUG)
 target_link_libraries(item_icons_live_test PRIVATE ZLIB::ZLIB)
@@ -559,12 +633,15 @@ add_test(NAME item_icons_live COMMAND item_icons_live_test)
 # the game's layout art for guest mods (runtime/src/mods/game_layouts.cpp): textures and panes read back
 # from archives written by lyt_build
 add_executable(game_layouts_test runtime/tools/game_layouts_test.cpp runtime/src/mods/game_layouts.cpp runtime/src/mods/item_icons.cpp
-               runtime/src/mods/lyt_build.cpp runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp)
+    runtime/src/mods/lyt_build.cpp runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp)
 target_include_directories(game_layouts_test PRIVATE runtime/include runtime/src runtime/src/mods)
 target_compile_options(game_layouts_test PRIVATE -UNDEBUG)
 target_link_libraries(game_layouts_test PRIVATE ZLIB::ZLIB)
 add_test(NAME game_layouts COMMAND game_layouts_test)
 # the text prompt's reader of the game's name font (runtime/src/overlay/game_font.cpp)
+add_executable(scalable_font_test runtime/tools/scalable_font_test.cpp runtime/src/scalable_font.cpp)
+target_include_directories(scalable_font_test PRIVATE runtime/src)
+target_compile_options(scalable_font_test PRIVATE -UNDEBUG)
 add_executable(rtl_text_test runtime/tools/rtl_text_test.cpp runtime/src/rtl_text.cpp)
 target_include_directories(rtl_text_test PRIVATE runtime/src)
 target_compile_options(rtl_text_test PRIVATE -UNDEBUG)
@@ -596,6 +673,14 @@ add_test(NAME interp_nodraw COMMAND interp_nodraw_test)
 add_executable(interp_camera_test runtime/tools/interp_camera_test.cpp)
 target_compile_options(interp_camera_test PRIVATE -UNDEBUG)
 add_test(NAME interp_camera COMMAND interp_camera_test)
+# 60 fps (generated): the generated camera and the warp's mapping (runtime/src/gfx/vulkan/reproj_camera.h)
+add_executable(reproj_camera_test runtime/tools/reproj_camera_test.cpp)
+target_compile_options(reproj_camera_test PRIVATE -UNDEBUG)
+add_test(NAME reproj_camera COMMAND reproj_camera_test)
+# 60 fps (generated): the HUD coverage variant of a pixel shader (runtime/src/gfx/vulkan/hud_coverage.h)
+add_executable(hud_coverage_test runtime/tools/hud_coverage_test.cpp)
+target_compile_options(hud_coverage_test PRIVATE -UNDEBUG)
+add_test(NAME hud_coverage COMMAND hud_coverage_test)
 # frame interpolation: grass/tree/flower animation slots of their own blend only for the same plant (runtime/src/interp_slots.h)
 add_executable(interp_slots_test runtime/tools/interp_slots_test.cpp)
 target_compile_options(interp_slots_test PRIVATE -UNDEBUG)
@@ -637,10 +722,12 @@ add_test(NAME interp_cloth COMMAND interp_cloth_test)
 # quick doors: extra logic steps against the game's process deletion (runtime/src/mods/turbo_steps.h)
 add_executable(turbo_steps_test runtime/tools/turbo_steps_test.cpp)
 target_compile_options(turbo_steps_test PRIVATE -UNDEBUG)
-add_executable(true60_steps_test runtime/tools/true60_steps_test.cpp)
-target_include_directories(true60_steps_test PRIVATE runtime/src)
-target_compile_options(true60_steps_test PRIVATE -UNDEBUG)
-add_test(NAME true60_steps COMMAND true60_steps_test)
+add_executable(long_name_test runtime/tools/long_name_test.cpp)
+target_compile_options(long_name_test PRIVATE -UNDEBUG)
+add_executable(leaf_lift_test runtime/tools/leaf_lift_test.cpp)
+target_compile_options(leaf_lift_test PRIVATE -UNDEBUG)
+add_executable(msbt_waits_test runtime/tools/msbt_waits_test.cpp)
+target_compile_options(msbt_waits_test PRIVATE -UNDEBUG)
 # quit prompt decisions: when closing the TV window or Quit asks first (runtime/src/quit_prompt.h, issue #65)
 add_executable(hidden_presentation_test runtime/tools/hidden_presentation_test.cpp)
 target_include_directories(hidden_presentation_test PRIVATE runtime/src)
@@ -793,18 +880,18 @@ add_test(NAME vulkan_record_worker_ordering COMMAND vulkan_record_worker_test)
 add_test(NAME vulkan_record_worker_disabled COMMAND vulkan_record_worker_test off)
 add_test(NAME vulkan_record_worker_32k_publication COMMAND vulkan_record_worker_test publication32)
 set_tests_properties(vulkan_record_worker_32k_publication PROPERTIES TIMEOUT 30
-  PASS_REGULAR_EXPRESSION "legacy_publish=1")
+    PASS_REGULAR_EXPRESSION "legacy_publish=1")
 add_test(NAME vulkan_record_worker_no_record_boost COMMAND vulkan_record_worker_test no_boost)
 set_tests_properties(vulkan_record_worker_no_record_boost PROPERTIES TIMEOUT 30
-  PASS_REGULAR_EXPRESSION "no_record_boost=1 legacy_publish=1 forced_slow=0 boost_requested=0")
+    PASS_REGULAR_EXPRESSION "no_record_boost=1 legacy_publish=1 forced_slow=0 boost_requested=0")
 add_executable(shader_translation_test runtime/tools/shader_translation_test.cpp
-  runtime/src/gfx/vulkan/shader_translation.cpp)
+    runtime/src/gfx/vulkan/shader_translation.cpp)
 target_include_directories(shader_translation_test PRIVATE runtime/src)
 target_compile_options(shader_translation_test PRIVATE -UNDEBUG)
 target_link_libraries(shader_translation_test PRIVATE Threads::Threads)
 add_test(NAME shader_translation_worker COMMAND shader_translation_test)
 add_executable(shader_binary_test runtime/tools/shader_binary_test.cpp
-    runtime/src/gfx/vulkan/shader_compiler.cpp)
+    runtime/src/gfx/vulkan/shader_compiler.cpp runtime/src/gfx/vulkan/compile_journal.cpp)
 target_include_directories(shader_binary_test PRIVATE runtime/src)
 target_compile_options(shader_binary_test PRIVATE -UNDEBUG)
 target_link_libraries(shader_binary_test PRIVATE Threads::Threads
@@ -812,16 +899,25 @@ target_link_libraries(shader_binary_test PRIVATE Threads::Threads
 add_test(NAME shader_binary_shared_result COMMAND shader_binary_test)
 set_tests_properties(shader_binary_shared_result shader_translation_worker PROPERTIES TIMEOUT 30)
 add_executable(shader_compiler_test runtime/tools/shader_compiler_test.cpp
-    runtime/src/gfx/vulkan/shader_compiler.cpp)
+    runtime/src/gfx/vulkan/shader_compiler.cpp runtime/src/gfx/vulkan/compile_journal.cpp)
 target_include_directories(shader_compiler_test PRIVATE runtime/src)
 target_compile_options(shader_compiler_test PRIVATE -UNDEBUG)
 target_link_libraries(shader_compiler_test PRIVATE Threads::Threads
     glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits)
 add_test(NAME shader_compiler_worker COMMAND shader_compiler_test)
 set_tests_properties(shader_compiler_worker PROPERTIES TIMEOUT 30)
+# panvk depth clipping in shaders: the rewrite, and the normal-path fallback when a stage can't take it
+add_executable(clip_emulation_test runtime/tools/clip_emulation_test.cpp
+    runtime/src/gfx/vulkan/shader_compiler.cpp runtime/src/gfx/vulkan/compile_journal.cpp)
+target_include_directories(clip_emulation_test PRIVATE runtime/src)
+target_compile_options(clip_emulation_test PRIVATE -UNDEBUG)
+target_link_libraries(clip_emulation_test PRIVATE Threads::Threads
+    glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits)
+add_test(NAME clip_emulation COMMAND clip_emulation_test)
+set_tests_properties(clip_emulation PROPERTIES TIMEOUT 30)
 # SET_CUBEMAP_INDEX on a unit without a cube map: the translated GLSL declares the index (head-start records)
 add_executable(cubemap_index_shader_test runtime/tools/cubemap_index_shader_test.cpp
-    runtime/src/gfx/vulkan/shader_compiler.cpp)
+    runtime/src/gfx/vulkan/shader_compiler.cpp runtime/src/gfx/vulkan/compile_journal.cpp)
 target_include_directories(cubemap_index_shader_test PRIVATE runtime/src)
 target_compile_options(cubemap_index_shader_test PRIVATE -UNDEBUG "SHELL:-include \"${CEMU_DIR}/cemu_shim.h\"")
 target_link_libraries(cubemap_index_shader_test PRIVATE cemu_latte Threads::Threads
@@ -904,8 +1000,15 @@ add_test(NAME overlay_trace_positive COMMAND overlay_scroll_test)
 set_tests_properties(overlay_trace_positive PROPERTIES ENVIRONMENT "WWHD_NO_AUDIO=1;WWHD_OVERLAY_TRACE=1;WWHD_OVERLAY_MOUSE_HANDOFF=0")
 add_executable(input_sdl_test runtime/tools/input_sdl_test.cpp runtime/src/input_map.cpp runtime/src/rumble.cpp runtime/src/fixed_seed.cpp runtime/src/platform/input_sdl.cpp runtime/src/platform/mouse_sdl.cpp ${MOTION_SOURCES})
 target_include_directories(input_sdl_test PRIVATE ${IMGUI_DIR} runtime/src runtime/include ${CEMU_DIR} ${CEMU_DIR}/Cafe ${CMAKE_SOURCE_DIR}/runtime/third_party/fmt/include)
-target_compile_definitions(input_sdl_test PRIVATE WWHD_HAS_VULKAN=1 WWHD_SDL_HOST=1)
+target_compile_definitions(input_sdl_test PRIVATE WWHD_HAS_VULKAN=1 WWHD_SDL_HOST=1 WWHD_TEST_VIRTUAL_GAMEPAD_DETECTION=1)
 target_link_libraries(input_sdl_test PRIVATE SDL3::SDL3 Threads::Threads)
+add_executable(wayland_startup_test runtime/tools/wayland_startup_test.cpp runtime/src/platform/wayland_startup.cpp)
+target_include_directories(wayland_startup_test PRIVATE runtime/src runtime/include)
+target_link_libraries(wayland_startup_test PRIVATE SDL3::SDL3)
+target_compile_options(wayland_startup_test PRIVATE -UNDEBUG)
+add_executable(wayland_policy_test runtime/tools/wayland_policy_test.cpp)
+target_include_directories(wayland_policy_test PRIVATE runtime/src)
+target_compile_options(wayland_policy_test PRIVATE -UNDEBUG)
 add_executable(platform_test runtime/tools/platform_test.cpp)
 target_include_directories(platform_test PRIVATE runtime/src)
 target_link_libraries(platform_test PRIVATE Threads::Threads)
@@ -1033,26 +1136,26 @@ add_test(NAME portable_state COMMAND portable_state_test)
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND AND NOT ANDROID)
   add_test(NAME shader_json_interop COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_SOURCE_DIR}/tools/installer/test_shader_json_interop.py $<TARGET_FILE:shader_prebuild_test>)
+      ${CMAKE_SOURCE_DIR}/tools/installer/test_shader_json_interop.py $<TARGET_FILE:shader_prebuild_test>)
 endif()
 if(Python3_Interpreter_FOUND)
   add_test(NAME build_coverage COMMAND "${Python3_EXECUTABLE}" -m unittest discover
-    -s "${CMAKE_SOURCE_DIR}/tools/recomp" -p "test*.py")
+      -s "${CMAKE_SOURCE_DIR}/tools/recomp" -p "test*.py")
   add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/guest_map_fixture.c"
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/recomp/write_map_fixture.py"
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/recomp/write_map_fixture.py"
       "${CMAKE_BINARY_DIR}/guest_map_fixture.c"
-    DEPENDS tools/recomp/write_map_fixture.py tools/recomp/builds.py tools/recomp/builds/eu.json tools/recomp/recomp.py)
+      DEPENDS tools/recomp/write_map_fixture.py tools/recomp/builds.py tools/recomp/builds/eu.json tools/recomp/recomp.py)
   add_executable(guest_addr_test runtime/tools/guest_addr_test.cpp "${CMAKE_BINARY_DIR}/guest_map_fixture.c")
   target_include_directories(guest_addr_test PRIVATE runtime/include)
   target_compile_options(guest_addr_test PRIVATE -UNDEBUG)
   add_test(NAME guest_addr COMMAND guest_addr_test)
   add_executable(auto_pip_eu_test runtime/tools/auto_pip_test.cpp runtime/src/gfx/display_modes.cpp
-    "${CMAKE_BINARY_DIR}/guest_map_fixture.c")
+      "${CMAKE_BINARY_DIR}/guest_map_fixture.c")
   target_include_directories(auto_pip_eu_test PRIVATE runtime/src runtime/include runtime/third_party/fmt/include)
   target_compile_options(auto_pip_eu_test PRIVATE -UNDEBUG)
   add_test(NAME auto_pip_eu COMMAND auto_pip_eu_test)
   add_executable(camera_directed_items_eu_test runtime/tools/camera_directed_items_test.cpp
-    runtime/src/mods/camera_directed_items.cpp "${CMAKE_BINARY_DIR}/guest_map_fixture.c")
+      runtime/src/mods/camera_directed_items.cpp "${CMAKE_BINARY_DIR}/guest_map_fixture.c")
   target_include_directories(camera_directed_items_eu_test PRIVATE runtime/src runtime/include)
   target_compile_options(camera_directed_items_eu_test PRIVATE -UNDEBUG)
   add_test(NAME camera_directed_items_eu COMMAND camera_directed_items_eu_test)
@@ -1072,10 +1175,11 @@ target_compile_options(state_metadata_validation_test PRIVATE -UNDEBUG)
 add_test(NAME state_metadata_validation COMMAND state_metadata_validation_test)
 
 add_test(NAME scheduler_tick COMMAND scheduler_tick_test)
+add_test(NAME rendezvous COMMAND rendezvous_test)  # OSRendezvous per-core arrivals (runtime/src/rendezvous.h)
 add_test(NAME full_state_header COMMAND full_state_header_test)
 add_test(NAME mod_manager COMMAND mod_manager_test)
 add_executable(camera_directed_items_test runtime/tools/camera_directed_items_test.cpp
-  runtime/src/mods/camera_directed_items.cpp runtime/src/guest_addr_identity.c)
+    runtime/src/mods/camera_directed_items.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(camera_directed_items_test PRIVATE runtime/src runtime/include)
 target_compile_options(camera_directed_items_test PRIVATE -UNDEBUG)
 add_test(NAME camera_directed_items COMMAND camera_directed_items_test)
@@ -1087,10 +1191,10 @@ set_tests_properties(camera_directed_items_env_zero PROPERTIES ENVIRONMENT "WWHD
 add_test(NAME camera_directed_items_env_bad COMMAND camera_directed_items_test env off)
 set_tests_properties(camera_directed_items_env_bad PROPERTIES ENVIRONMENT "WWHD_MOD_CAMERA_DIRECTED_ITEMS=10")
 foreach(move_anim_override IN ITEMS unset native dash sprint)
-    foreach(move_anim_saved IN ITEMS missing native dash sprint)
-        add_test(NAME mod_move_anim_${move_anim_override}_${move_anim_saved}
-            COMMAND mod_package_test --move-anim-startup ${move_anim_override} ${move_anim_saved})
-    endforeach()
+  foreach(move_anim_saved IN ITEMS missing native dash sprint)
+    add_test(NAME mod_move_anim_${move_anim_override}_${move_anim_saved}
+        COMMAND mod_package_test --move-anim-startup ${move_anim_override} ${move_anim_saved})
+  endforeach()
 endforeach()
 add_test(NAME mod_move_anim_legacy_startup COMMAND mod_package_test --move-anim-startup unset legacy-dash)
 add_test(NAME mod_story_cache_dir_manager COMMAND mod_package_test --story-cache-dir manager)
@@ -1102,23 +1206,23 @@ add_test(NAME mod_game_id COMMAND mod_package_test --game-id)
 add_test(NAME mod_new_package COMMAND mod_package_test --new-package)
 add_test(NAME mod_guest_startup COMMAND mod_package_test --guest-startup)
 foreach(mode missing unset off met)
-    add_test(NAME mod_startup_skip_${mode} COMMAND mod_package_test --startup-skip ${mode})
+  add_test(NAME mod_startup_skip_${mode} COMMAND mod_package_test --startup-skip ${mode})
 endforeach()
 add_test(NAME mod_guest_metadata COMMAND mod_package_test --guest-metadata)
 add_test(NAME mod_guest_prepare COMMAND mod_package_test --guest-prepare)
 # issue #173: platform extensions of the settings overlay (overlay/extensions.h) and the overlay's text
 # fields through a platform keyboard (text_entry::field)
 add_executable(overlay_extensions_test runtime/tools/overlay_extensions_test.cpp runtime/src/overlay/extensions.cpp
-  runtime/src/overlay/text_field.cpp)
+    runtime/src/overlay/text_field.cpp)
 target_include_directories(overlay_extensions_test PRIVATE runtime/src)
 target_compile_options(overlay_extensions_test PRIVATE -UNDEBUG)
 target_link_libraries(overlay_extensions_test PRIVATE imgui)
 add_test(NAME overlay_extensions COMMAND overlay_extensions_test)
 # issue #185: a platform port's own renderer (gfx/renderer_ext.h) and the GX2 decisions it can take over
 # (gx2/backend_hooks.h); renderer.cpp with stub backend tables
-add_executable(renderer_ext_test runtime/tools/renderer_ext_test.cpp runtime/src/gfx/renderer.cpp)
+add_executable(renderer_ext_test runtime/tools/renderer_ext_test.cpp runtime/src/gfx/renderer.cpp runtime/src/mods/save_folder.cpp)
 target_include_directories(renderer_ext_test PRIVATE runtime/include runtime/src runtime/src/gx2 ${CEMU_DIR}
-  runtime/third_party/metal-cpp runtime/third_party/fmt/include)
+    runtime/third_party/metal-cpp runtime/third_party/fmt/include)
 target_compile_definitions(renderer_ext_test PRIVATE WWHD_HAS_VULKAN)
 target_compile_options(renderer_ext_test PRIVATE -UNDEBUG "SHELL:-include \"${CEMU_DIR}/cemu_shim.h\"")
 add_test(NAME renderer_ext COMMAND renderer_ext_test)
@@ -1171,9 +1275,10 @@ add_test(NAME input_mapping COMMAND input_map_test)
 add_test(NAME overlay_release_gate COMMAND release_gate_test)
 add_test(NAME button_glyphs COMMAND button_glyphs_test)
 add_test(NAME user_folder_isolation COMMAND ${CMAKE_COMMAND} -DWORK=${CMAKE_BINARY_DIR}/user_folder_isolation_work
-         -DBUTTON_GLYPHS=$<TARGET_FILE:button_glyphs_test> -P ${CMAKE_SOURCE_DIR}/runtime/tools/user_folder_isolation_test.cmake)
+    -DBUTTON_GLYPHS=$<TARGET_FILE:button_glyphs_test> -P ${CMAKE_SOURCE_DIR}/runtime/tools/user_folder_isolation_test.cmake)
 add_test(NAME screenshot COMMAND screenshot_test)
 add_test(NAME game_font COMMAND game_font_test)
+add_test(NAME scalable_font COMMAND scalable_font_test)
 add_test(NAME rtl_text COMMAND rtl_text_test)
 add_test(NAME game_languages COMMAND game_languages_test ${CMAKE_BINARY_DIR}/game_languages_test_work)
 add_test(NAME language_sources COMMAND language_source_test)
@@ -1181,6 +1286,9 @@ add_test(NAME interp_pacing COMMAND interp_pacing_test)
 add_test(NAME vsync_pacing COMMAND vsync_pacing_test)
 add_test(NAME fixed_seed COMMAND fixed_seed_test)
 add_test(NAME turbo_steps COMMAND turbo_steps_test)
+add_test(NAME long_name COMMAND long_name_test)
+add_test(NAME leaf_lift COMMAND leaf_lift_test)
+add_test(NAME msbt_waits COMMAND msbt_waits_test)
 add_test(NAME hidden_presentation COMMAND hidden_presentation_test)
 add_test(NAME quit_prompt COMMAND quit_prompt_test)
 add_test(NAME write_watch COMMAND write_watch_test)
@@ -1221,16 +1329,23 @@ if(NOT ANDROID)
   # their CPU references); skipped where no Vulkan device starts
   add_test(NAME renderer_smoke COMMAND wwhd --renderer-smoke)
   set_tests_properties(renderer_smoke PROPERTIES PASS_REGULAR_EXPRESSION "\\[renderer smoke\\] PASS:"
-                       SKIP_REGULAR_EXPRESSION "Vulkan could not start" TIMEOUT 600)
+      SKIP_REGULAR_EXPRESSION "Vulkan could not start" TIMEOUT 600)
   add_test(NAME runtime_error_log COMMAND ${CMAKE_COMMAND} -DWWHD=$<TARGET_FILE:wwhd>
-           -DWORK=${CMAKE_BINARY_DIR}/runtime_error_test_work -P ${CMAKE_SOURCE_DIR}/runtime/tools/runtime_error_test.cmake)
+      -DWORK=${CMAKE_BINARY_DIR}/runtime_error_test_work -P ${CMAKE_SOURCE_DIR}/runtime/tools/runtime_error_test.cmake)
   # crash logs name the module of a host crash address (main.cpp, crash_addr.cpp)
   add_test(NAME crash_log_module COMMAND ${CMAKE_COMMAND} -DWWHD=$<TARGET_FILE:wwhd>
-           -DWORK=${CMAKE_BINARY_DIR}/crash_log_test_work -P ${CMAKE_SOURCE_DIR}/runtime/tools/crash_log_test.cmake)
+      -DWORK=${CMAKE_BINARY_DIR}/crash_log_test_work -P ${CMAKE_SOURCE_DIR}/runtime/tools/crash_log_test.cmake)
 endif()
 add_test(NAME sdl_input COMMAND input_sdl_test)
+add_test(NAME sdl_gamecube COMMAND input_sdl_test --gamecube)
+add_test(NAME sdl_gamecube_auto COMMAND input_sdl_test --gamecube-auto)
+set_tests_properties(sdl_gamecube PROPERTIES ENVIRONMENT "WWHD_CONTROLS=${CMAKE_BINARY_DIR}/test-gamecube-controls.json;WWHD_NO_AUDIO=1;SDL_AUDIODRIVER=dummy")
+set_tests_properties(sdl_gamecube_auto PROPERTIES ENVIRONMENT "WWHD_CONTROLS=${CMAKE_BINARY_DIR}/test-gamecube-auto-controls.json;WWHD_NO_AUDIO=1;SDL_AUDIODRIVER=dummy")
 set_tests_properties(sdl_input PROPERTIES ENVIRONMENT "WWHD_CONTROLS=${CMAKE_BINARY_DIR}/test-controls.json")
 add_test(NAME host_platform COMMAND platform_test)
+add_test(NAME wayland_policy COMMAND wayland_policy_test)
+add_test(NAME sdl_wayland_startup COMMAND wayland_startup_test dummy "not applicable")
+set_tests_properties(sdl_wayland_startup PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy")
 add_test(NAME sdl_mouse COMMAND mouse_sdl_test)
 add_test(NAME host_sleep COMMAND sleep_test)
 
@@ -1244,9 +1359,9 @@ if(ANDROID)
   # libadrenotools and its pinned linkernsbypass submodule are BSD-2-Clause.
   # The loader uses gipa directly; no volk dependency.
   FetchContent_Declare(wwhd_adrenotools
-    GIT_REPOSITORY https://github.com/bylaws/libadrenotools.git
-    GIT_TAG 8fae8ce254dfc1344527e05301e43f37dea2df80
-    GIT_SUBMODULES lib/linkernsbypass)
+      GIT_REPOSITORY https://github.com/bylaws/libadrenotools.git
+      GIT_TAG 8fae8ce254dfc1344527e05301e43f37dea2df80
+      GIT_SUBMODULES lib/linkernsbypass)
   function(wwhd_add_adrenotools)
     set(BUILD_SHARED_LIBS OFF)
     FetchContent_MakeAvailable(wwhd_adrenotools)
@@ -1282,8 +1397,9 @@ add_executable(targeting_letterbox_test runtime/tools/targeting_letterbox_test.c
 target_include_directories(targeting_letterbox_test PRIVATE runtime/src runtime/include)
 target_compile_options(targeting_letterbox_test PRIVATE -UNDEBUG)
 add_test(NAME targeting_letterbox COMMAND targeting_letterbox_test)
-add_test(NAME targeting_letterbox_startup_off COMMAND ${CMAKE_COMMAND} -E env WWHD_TARGET_LETTERBOX=0 $<TARGET_FILE:targeting_letterbox_test> 0)
-add_test(NAME targeting_letterbox_startup_on COMMAND ${CMAKE_COMMAND} -E env WWHD_TARGET_LETTERBOX=1 $<TARGET_FILE:targeting_letterbox_test> 1)
+add_test(NAME targeting_letterbox_startup_off COMMAND ${CMAKE_COMMAND} -E env WWHD_TARGET_LETTERBOX=0 $<TARGET_FILE:targeting_letterbox_test> 1)
+add_test(NAME targeting_letterbox_startup_on COMMAND ${CMAKE_COMMAND} -E env WWHD_TARGET_LETTERBOX=1 $<TARGET_FILE:targeting_letterbox_test> 0)
+add_test(NAME targeting_letterbox_startup_always_off COMMAND ${CMAKE_COMMAND} -E env WWHD_TARGET_LETTERBOX=1 WWHD_TARGET_LETTERBOX_MODE=2 $<TARGET_FILE:targeting_letterbox_test> 2)
 target_include_directories(lock_on_runtime_test PRIVATE runtime/src runtime/include)
 target_compile_options(lock_on_runtime_test PRIVATE -UNDEBUG)
 add_test(NAME lock_on_runtime COMMAND lock_on_runtime_test)
@@ -1323,10 +1439,19 @@ add_executable(item_loadouts_test runtime/tools/item_loadouts_test.cpp)
 target_include_directories(item_loadouts_test PRIVATE runtime/src)
 target_compile_options(item_loadouts_test PRIVATE -UNDEBUG)
 add_test(NAME item_loadouts COMMAND item_loadouts_test)
+add_executable(startup_touch_test runtime/tools/startup_touch_test.cpp)
+target_include_directories(startup_touch_test PRIVATE runtime/src)
+target_compile_options(startup_touch_test PRIVATE -UNDEBUG)
+add_test(NAME startup_touch COMMAND startup_touch_test)
 add_executable(context_touch_test runtime/tools/context_touch_test.cpp)
 target_include_directories(context_touch_test PRIVATE runtime/src)
 target_compile_options(context_touch_test PRIVATE -UNDEBUG)
 add_test(NAME context_touch COMMAND context_touch_test)
+# the Settings overlay's game menu sounds (runtime/src/overlay/menu_sounds.h, controls plan P8)
+add_executable(menu_sounds_test runtime/tools/menu_sounds_test.cpp)
+target_include_directories(menu_sounds_test PRIVATE runtime/src)
+target_compile_options(menu_sounds_test PRIVATE -UNDEBUG)
+add_test(NAME menu_sounds COMMAND menu_sounds_test)
 add_executable(touch_play_test runtime/tools/touch_play_test.cpp)
 target_include_directories(touch_play_test PRIVATE runtime/src)
 target_compile_options(touch_play_test PRIVATE -UNDEBUG)
@@ -1393,6 +1518,10 @@ target_compile_options(crash_redact_test PRIVATE -UNDEBUG)
 add_test(NAME crash_redact COMMAND crash_redact_test)
 
 # Cheats must preserve sword ownership: it controls Medli/Makar story placement (#85).
+add_executable(shop_ship_test runtime/tools/shop_ship_test.cpp)
+target_include_directories(shop_ship_test PRIVATE runtime/src)
+target_compile_options(shop_ship_test PRIVATE -UNDEBUG)
+add_test(NAME shop_ship COMMAND shop_ship_test)
 add_executable(cheats_test runtime/tools/cheats_test.cpp runtime/src/mods/cheats.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(cheats_test PRIVATE runtime/src runtime/include)
 target_compile_options(cheats_test PRIVATE -UNDEBUG)
@@ -1401,11 +1530,10 @@ add_executable(moon_jump_policy_test runtime/tools/moon_jump_policy_test.cpp)
 target_include_directories(moon_jump_policy_test PRIVATE runtime/src)
 target_compile_options(moon_jump_policy_test PRIVATE -UNDEBUG)
 add_test(NAME moon_jump_policy COMMAND moon_jump_policy_test)
-add_executable(moon_jump_movement_test runtime/tools/moon_jump_movement_test.cpp runtime/src/true60_link.cpp)
+add_executable(moon_jump_movement_test runtime/tools/moon_jump_movement_test.cpp runtime/src/mods/link_move_hooks.cpp)
 target_include_directories(moon_jump_movement_test PRIVATE runtime/src runtime/include)
 target_compile_options(moon_jump_movement_test PRIVATE -UNDEBUG)
 add_test(NAME moon_jump_movement COMMAND moon_jump_movement_test)
-add_test(NAME true60_event_fence COMMAND moon_jump_movement_test --event-fence)
 if(Python3_Interpreter_FOUND)
   add_test(NAME repair_medli COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/savegame/repair_medli_test.py")
   add_test(NAME medli_scenario_evidence COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/runtime/tools/medli_scenario_test.py")
@@ -1462,7 +1590,7 @@ target_compile_options(story_item_models_test PRIVATE -UNDEBUG)
 add_test(NAME story_item_models COMMAND story_item_models_test)
 # a mod item's get moment from a chest: its icon over Link's head instead of the stand-in's card (#269)
 add_executable(story_item_get_icon_test runtime/tools/story_item_get_icon_test.cpp runtime/src/mods/story_item_get_icon.cpp
-               runtime/src/mods/story_item_models.cpp runtime/src/guest_addr_identity.c)
+    runtime/src/mods/story_item_models.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(story_item_get_icon_test PRIVATE runtime/include runtime/src)
 target_compile_options(story_item_get_icon_test PRIVATE -UNDEBUG)
 add_test(NAME story_item_get_icon COMMAND story_item_get_icon_test)
@@ -1507,7 +1635,7 @@ target_include_directories(static_model_validation_test PRIVATE runtime/src)
 target_compile_options(static_model_validation_test PRIVATE -UNDEBUG)
 add_test(NAME static_model_validation COMMAND static_model_validation_test)
 add_executable(mod_actor_runtime_test runtime/tools/mod_actor_runtime_test.cpp runtime/src/mods/mod_actor.cpp runtime/src/mods/mod_actor_shadow_proof.cpp
-  runtime/src/mods/native_actor_profiles.cpp runtime/src/guest_addr_identity.c)
+    runtime/src/mods/native_actor_profiles.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(mod_actor_runtime_test PRIVATE runtime/include runtime/src)
 target_compile_options(mod_actor_runtime_test PRIVATE -UNDEBUG)
 target_sources(mod_actor_runtime_test PRIVATE runtime/src/mods/mod_actor_knockback.cpp runtime/src/mods/mod_actor_native_combat.cpp runtime/src/mods/mod_actor_attention.cpp runtime/src/mods/native_actor_carry.cpp runtime/src/mods/story_item_models.cpp runtime/src/mods/story_enemy_ownership.cpp runtime/src/mods/story_enemy_projectiles.cpp runtime/src/mods/actor_model_cache.cpp)
@@ -1536,8 +1664,8 @@ target_include_directories(story_actors_test PRIVATE runtime/src)
 target_compile_options(story_actors_test PRIVATE -UNDEBUG)
 add_test(NAME story_actor_flags COMMAND story_actors_test)
 add_executable(story_actors_runtime_test runtime/tools/story_actors_runtime_test.cpp runtime/src/mods/story_actors.cpp runtime/src/mods/story_room_paths.cpp runtime/src/mods/story_game_objects.cpp runtime/src/mods/story_resident_routes.cpp runtime/src/mods/mod_actor.cpp runtime/src/mods/mod_actor_shadow_proof.cpp
-  runtime/src/mods/story_props.cpp runtime/src/mods/story_switches.cpp runtime/src/mods/native_actor_carry.cpp runtime/src/mods/native_actor_profiles.cpp
-  runtime/src/mods/story_enemies.cpp runtime/src/mods/story_enemy_ownership.cpp runtime/src/mods/story_enemy_projectiles.cpp runtime/src/mods/story_enemy_children.cpp runtime/src/guest_addr_identity.c)
+    runtime/src/mods/story_props.cpp runtime/src/mods/story_switches.cpp runtime/src/mods/native_actor_carry.cpp runtime/src/mods/native_actor_profiles.cpp
+    runtime/src/mods/story_enemies.cpp runtime/src/mods/story_enemy_ownership.cpp runtime/src/mods/story_enemy_projectiles.cpp runtime/src/mods/story_enemy_children.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(story_actors_runtime_test PRIVATE runtime/include runtime/src)
 target_sources(story_actors_runtime_test PRIVATE runtime/src/mods/mod_actor_knockback.cpp runtime/src/mods/mod_actor_native_combat.cpp runtime/src/mods/mod_actor_attention.cpp runtime/src/mods/story_item_models.cpp runtime/src/mods/actor_model_cache.cpp)
 target_compile_options(story_actors_runtime_test PRIVATE -UNDEBUG)
@@ -1557,6 +1685,14 @@ add_test(NAME story_actor_switch_door_contract COMMAND story_actors_runtime_test
 add_test(NAME story_actor_enemy_contract COMMAND story_actors_runtime_test --enemies)
 add_test(NAME story_actor_enemy_variant_contract COMMAND story_actors_runtime_test --enemy-variant)
 add_test(NAME story_actor_four_enemy_lifecycle_contract COMMAND story_actors_runtime_test --enemies-four)
+add_executable(guest_actor_profiles_test runtime/tools/guest_actor_profiles_test.cpp runtime/src/mods/native_actor_profiles.cpp runtime/src/guest_addr_identity.c)
+target_include_directories(guest_actor_profiles_test PRIVATE runtime/include runtime/src)
+target_compile_options(guest_actor_profiles_test PRIVATE -UNDEBUG)
+add_test(NAME guest_actor_profiles COMMAND guest_actor_profiles_test)
+add_executable(guest_actor_profiles_region_test runtime/tools/guest_actor_profiles_test.cpp runtime/tools/guest_actor_profiles_region.c runtime/src/mods/native_actor_profiles.cpp)
+target_include_directories(guest_actor_profiles_region_test PRIVATE runtime/include runtime/src)
+target_compile_options(guest_actor_profiles_region_test PRIVATE -UNDEBUG)
+add_test(NAME guest_actor_profiles_region COMMAND guest_actor_profiles_region_test)
 add_executable(native_actor_profiles_test runtime/tools/native_actor_profiles_test.cpp runtime/src/mods/native_actor_profiles.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(native_actor_profiles_test PRIVATE runtime/include runtime/src)
 target_compile_options(native_actor_profiles_test PRIVATE -UNDEBUG)
@@ -1611,8 +1747,8 @@ target_include_directories(story_props_test PRIVATE runtime/include runtime/src)
 target_compile_options(story_props_test PRIVATE -UNDEBUG)
 add_test(NAME story_props_native_contract COMMAND story_props_test)
 add_executable(story_actor_textures_test runtime/tools/story_actor_textures_test.cpp
-  runtime/src/mods/story_actor_textures.cpp runtime/src/mods/guest_png.cpp
-  runtime/src/mods/mod_archive.cpp runtime/src/guest_addr_identity.c)
+    runtime/src/mods/story_actor_textures.cpp runtime/src/mods/guest_png.cpp
+    runtime/src/mods/mod_archive.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(story_actor_textures_test PRIVATE runtime/include runtime/src)
 target_compile_options(story_actor_textures_test PRIVATE -UNDEBUG)
 target_link_libraries(story_actor_textures_test PRIVATE ZLIB::ZLIB)
@@ -1642,12 +1778,12 @@ target_include_directories(story_scenes_core_test PRIVATE runtime/src)
 target_compile_options(story_scenes_core_test PRIVATE -UNDEBUG)
 add_test(NAME story_scene_lifecycle COMMAND story_scenes_core_test)
 add_executable(story_scenes_native_test runtime/tools/story_scenes_native_test.cpp runtime/src/mods/story_scenes.cpp runtime/src/mods/story_scene_choice.cpp
-  runtime/src/guest_addr_identity.c)
+    runtime/src/guest_addr_identity.c)
 target_include_directories(story_scenes_native_test PRIVATE runtime/include runtime/src runtime/src/mods)
 target_compile_options(story_scenes_native_test PRIVATE -UNDEBUG)
 add_test(NAME story_scene_native_contract COMMAND story_scenes_native_test)
 add_test(NAME mod_world_content_startup COMMAND mod_package_test --world-content-startup
-  "${CMAKE_SOURCE_DIR}/examples/guest-mods/sdk-v3-windfall")
+    "${CMAKE_SOURCE_DIR}/examples/guest-mods/sdk-v3-windfall")
 
 add_executable(guest_hooks_test runtime/tools/guest_hooks_test.cpp runtime/tools/guest_hooks_body.c runtime/src/fixed_seed.cpp runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp runtime/src/mods/story_native_event_dispatch.cpp runtime/src/mods/story_native_event_depth.cpp runtime/src/mods/story_native_event_game_thread.cpp runtime/src/mods/story_native_stage_owner_hooks.cpp runtime/src/mods/story_native_setinfo_diagnostic.cpp runtime/src/mods/story_native_setinfo_observation.cpp runtime/src/mods/story_native_setinfo_candidate.cpp runtime/src/mods/story_native_sarc_extent.cpp runtime/src/mods/story_native_bfres_extent.cpp runtime/src/guest_addr_identity.c)
 # The entry musttail regression must reach the optimized backend even in Debug builds.
@@ -1657,38 +1793,38 @@ target_compile_options(guest_hooks_test PRIVATE -UNDEBUG)
 target_link_libraries(guest_hooks_test PRIVATE ZLIB::ZLIB ${CMAKE_DL_LIBS} Threads::Threads)
 add_test(NAME guest_hooks COMMAND guest_hooks_test)
 # letters from story mods: save record, text, services and postbox hooks on synthetic guest objects
-add_executable(story_mail_test runtime/tools/story_mail_test.cpp runtime/src/mods/story_mail.cpp runtime/src/mods/story_store.cpp runtime/src/guest_addr_identity.c)
+add_executable(story_mail_test runtime/tools/story_mail_test.cpp runtime/src/mods/story_mail.cpp runtime/src/mods/story_store.cpp runtime/src/mods/long_name.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(story_mail_test PRIVATE runtime/include runtime/src)
 target_compile_options(story_mail_test PRIVATE -UNDEBUG)
 add_test(NAME story_mail COMMAND story_mail_test)
 # mod charts: shared save record, services and sea chart menu hooks on synthetic guest objects
-add_executable(story_chart_test runtime/tools/story_chart_test.cpp runtime/src/mods/story_chart.cpp runtime/src/mods/story_store.cpp runtime/src/guest_addr_identity.c)
+add_executable(story_chart_test runtime/tools/story_chart_test.cpp runtime/src/mods/story_chart.cpp runtime/src/mods/story_store.cpp runtime/src/mods/long_name.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(story_chart_test PRIVATE runtime/include runtime/src)
 target_compile_options(story_chart_test PRIVATE -UNDEBUG)
 add_test(NAME story_chart COMMAND story_chart_test)
 # mod treasure charts (a): reserved save numbers, salvage points, spawn and registration on a synthetic registry
 add_executable(story_treasure_salvage_test runtime/tools/story_treasure_salvage_test.cpp runtime/src/mods/story_treasure_salvage.cpp
-               runtime/src/mods/story_chart.cpp runtime/src/mods/story_store.cpp runtime/src/guest_addr_identity.c)
+    runtime/src/mods/story_chart.cpp runtime/src/mods/story_store.cpp runtime/src/mods/long_name.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(story_treasure_salvage_test PRIVATE runtime/include runtime/src)
 target_compile_options(story_treasure_salvage_test PRIVATE -UNDEBUG)
 add_test(NAME story_treasure_salvage COMMAND story_treasure_salvage_test)
 # mod treasure charts, chart state: the salvage code's collect-map questions for reserved save numbers
 add_executable(story_treasure_state_test runtime/tools/story_treasure_state_test.cpp runtime/src/mods/story_treasure_state.cpp
-               runtime/src/mods/story_chart.cpp runtime/src/mods/story_store.cpp runtime/src/guest_addr_identity.c)
+    runtime/src/mods/story_chart.cpp runtime/src/mods/story_store.cpp runtime/src/mods/long_name.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(story_treasure_state_test PRIVATE runtime/include runtime/src)
 target_compile_options(story_treasure_state_test PRIVATE -UNDEBUG)
 add_test(NAME story_treasure_state COMMAND story_treasure_state_test)
 # the story notebook: quest list, save record, page navigation, services and item menu hooks
 add_executable(story_notebook_test runtime/tools/story_notebook_test.cpp runtime/src/mods/story_notebook.cpp runtime/src/mods/game_look.cpp
-               runtime/tools/story_notebook_layout_stub.cpp runtime/src/mods/story_mail.cpp runtime/src/mods/story_store.cpp
-               runtime/src/mods/story_chart.cpp runtime/src/mods/story_items.cpp runtime/src/mods/story_item_buttons.cpp runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp runtime/src/guest_addr_identity.c
-               ${WWHD_NPC_CATALOGUE})
+    runtime/tools/story_notebook_layout_stub.cpp runtime/src/mods/story_mail.cpp runtime/src/mods/story_store.cpp runtime/src/mods/long_name.cpp
+    runtime/src/mods/story_chart.cpp runtime/src/mods/story_items.cpp runtime/src/mods/story_item_buttons.cpp runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp runtime/src/guest_addr_identity.c
+    ${WWHD_NPC_CATALOGUE})
 target_include_directories(story_notebook_test PRIVATE runtime/include runtime/src runtime/src/mods)
 target_compile_options(story_notebook_test PRIVATE -UNDEBUG)
 target_link_libraries(story_notebook_test PRIVATE ZLIB::ZLIB)
 add_test(NAME story_notebook COMMAND story_notebook_test)
 # mod items: save record, manifest items, registry, services, bag actions and the item table hooks
-add_executable(story_items_test runtime/tools/story_items_test.cpp runtime/src/mods/story_items.cpp runtime/src/mods/story_store.cpp runtime/src/guest_addr_identity.c ${WWHD_NPC_CATALOGUE})
+add_executable(story_items_test runtime/tools/story_items_test.cpp runtime/src/mods/story_items.cpp runtime/src/mods/story_store.cpp runtime/src/mods/long_name.cpp runtime/src/guest_addr_identity.c ${WWHD_NPC_CATALOGUE})
 target_include_directories(story_items_test PRIVATE runtime/include runtime/src runtime/src/mods)
 target_compile_options(story_items_test PRIVATE -UNDEBUG)
 add_test(NAME story_items COMMAND story_items_test)
@@ -1696,23 +1832,23 @@ add_executable(story_prop_rewards_test runtime/tools/story_prop_rewards_test.cpp
 target_include_directories(story_prop_rewards_test PRIVATE runtime/src)
 target_compile_options(story_prop_rewards_test PRIVATE -UNDEBUG)
 add_test(NAME story_prop_rewards COMMAND story_prop_rewards_test)
-add_executable(story_prop_rewards_runtime_test runtime/tools/story_prop_rewards_test.cpp runtime/src/mods/story_items.cpp runtime/src/mods/story_store.cpp runtime/src/guest_addr_identity.c ${WWHD_NPC_CATALOGUE})
+add_executable(story_prop_rewards_runtime_test runtime/tools/story_prop_rewards_test.cpp runtime/src/mods/story_items.cpp runtime/src/mods/story_store.cpp runtime/src/mods/long_name.cpp runtime/src/guest_addr_identity.c ${WWHD_NPC_CATALOGUE})
 target_include_directories(story_prop_rewards_runtime_test PRIVATE runtime/include runtime/src runtime/src/mods)
 target_compile_options(story_prop_rewards_runtime_test PRIVATE -UNDEBUG)
 target_compile_definitions(story_prop_rewards_runtime_test PRIVATE STORY_PROP_REWARDS_RUNTIME_TEST)
 add_test(NAME story_prop_rewards_runtime COMMAND story_prop_rewards_runtime_test)
 # mod items and the notebook on X/Y/R: the decisions, the menu assignment, the game's reads and the item use
 add_executable(story_item_buttons_test runtime/tools/story_item_buttons_test.cpp runtime/src/mods/story_item_buttons.cpp runtime/src/mods/story_notebook.cpp runtime/src/mods/game_look.cpp runtime/tools/story_notebook_layout_stub.cpp
-               runtime/src/mods/story_mail.cpp runtime/src/mods/story_store.cpp runtime/src/mods/story_chart.cpp runtime/src/mods/story_items.cpp
-               runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp runtime/src/guest_addr_identity.c ${WWHD_NPC_CATALOGUE})
+    runtime/src/mods/story_mail.cpp runtime/src/mods/story_store.cpp runtime/src/mods/long_name.cpp runtime/src/mods/story_chart.cpp runtime/src/mods/story_items.cpp
+    runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp runtime/src/guest_addr_identity.c ${WWHD_NPC_CATALOGUE})
 target_include_directories(story_item_buttons_test PRIVATE runtime/include runtime/src runtime/src/mods)
 target_compile_options(story_item_buttons_test PRIVATE -UNDEBUG)
 target_link_libraries(story_item_buttons_test PRIVATE ZLIB::ZLIB)
 add_test(NAME story_item_buttons COMMAND story_item_buttons_test)
 # mod treasure charts, the chest's item: game items, the mod item's stand-in and its get, on a synthetic save
 add_executable(story_treasure_chest_test runtime/tools/story_treasure_chest_test.cpp runtime/src/mods/story_treasure_chest.cpp
-               runtime/src/mods/story_items.cpp runtime/src/mods/story_chart.cpp runtime/src/mods/story_mail.cpp runtime/src/mods/story_store.cpp
-               runtime/src/guest_addr_identity.c ${WWHD_NPC_CATALOGUE})
+    runtime/src/mods/story_items.cpp runtime/src/mods/story_chart.cpp runtime/src/mods/story_mail.cpp runtime/src/mods/story_store.cpp runtime/src/mods/long_name.cpp
+    runtime/src/guest_addr_identity.c ${WWHD_NPC_CATALOGUE})
 target_include_directories(story_treasure_chest_test PRIVATE runtime/include runtime/src runtime/src/mods)
 target_compile_options(story_treasure_chest_test PRIVATE -UNDEBUG)
 add_test(NAME story_treasure_chest COMMAND story_treasure_chest_test)
@@ -1832,13 +1968,19 @@ target_compile_options(hdr_test PRIVATE -UNDEBUG)
 add_test(NAME hdr_output_math COMMAND hdr_test)
 target_include_directories(aspect_panes_test PRIVATE runtime/src)
 add_test(NAME aspect_panes COMMAND aspect_panes_test)
+# the Picto Box's photo and subjects at other aspect ratios (runtime/src/aspect_picto.h, issue #303)
+add_executable(aspect_picto_test runtime/tools/aspect_picto_test.cpp)
+target_include_directories(aspect_picto_test PRIVATE runtime/src)
+target_compile_options(aspect_picto_test PRIVATE -UNDEBUG)
+add_test(NAME aspect_picto COMMAND aspect_picto_test)
 
 add_executable(comparison_format_test runtime/tools/comparison_format_test.cpp runtime/src/gfx/vulkan/formats.cpp)
 target_include_directories(comparison_format_test PRIVATE runtime/src runtime/third_party/fmt/include)
 target_include_directories(comparison_format_test SYSTEM PRIVATE $<TARGET_PROPERTY:Vulkan::Vulkan,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_options(comparison_format_test PRIVATE -UNDEBUG)
 add_test(NAME comparison_format COMMAND comparison_format_test)
-add_executable(serial_pipelines_test runtime/tools/serial_pipelines_test.cpp runtime/src/gfx/vulkan/loader.cpp)
+add_executable(serial_pipelines_test runtime/tools/serial_pipelines_test.cpp runtime/src/gfx/vulkan/loader.cpp
+    runtime/src/gfx/vulkan/compile_journal.cpp)
 target_include_directories(serial_pipelines_test PRIVATE runtime/src runtime/third_party/fmt/include)
 target_include_directories(serial_pipelines_test SYSTEM PRIVATE $<TARGET_PROPERTY:Vulkan::Vulkan,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_definitions(serial_pipelines_test PRIVATE VK_NO_PROTOTYPES)
@@ -1850,6 +1992,15 @@ target_include_directories(bc_decoder_choice_test PRIVATE runtime/src)
 target_include_directories(bc_decoder_choice_test SYSTEM PRIVATE $<TARGET_PROPERTY:Vulkan::Vulkan,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_options(bc_decoder_choice_test PRIVATE -UNDEBUG)
 add_test(NAME bc_decoder_choice COMMAND bc_decoder_choice_test)
+add_executable(turnip_debug_test runtime/tools/turnip_debug_test.cpp)
+target_include_directories(turnip_debug_test PRIVATE runtime/src)
+target_compile_options(turnip_debug_test PRIVATE -UNDEBUG)
+add_test(NAME turnip_debug COMMAND turnip_debug_test)
+add_executable(compile_journal_test runtime/tools/compile_journal_test.cpp runtime/src/gfx/vulkan/compile_journal.cpp)
+target_include_directories(compile_journal_test PRIVATE runtime/src runtime/include runtime/third_party/fmt/include)
+target_compile_options(compile_journal_test PRIVATE -UNDEBUG)
+target_link_libraries(compile_journal_test PRIVATE Threads::Threads)
+add_test(NAME compile_journal COMMAND compile_journal_test ${CMAKE_BINARY_DIR}/compile_journal_test.dir)
 # the BC compute shader on a real Vulkan device against the CPU decoder and the device's native BC
 # sampling; compiles the shader everywhere, skipped (77) without a Vulkan device
 if(NOT ANDROID)
@@ -1888,42 +2039,54 @@ endif()
 if(NOT ANDROID)
   find_package(Java COMPONENTS Development QUIET)
   if(Java_FOUND)
+    add_test(NAME android_save_import COMMAND ${CMAKE_COMMAND}
+        "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
+        "-DWORK=${CMAKE_BINARY_DIR}/save_import_java_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
+        -P ${CMAKE_SOURCE_DIR}/runtime/tools/save_import_java_test.cmake)
     add_test(NAME android_system_exit_reports COMMAND ${CMAKE_COMMAND}
-      "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
-      "-DWORK=${CMAKE_BINARY_DIR}/system_exit_report_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
-      -P ${CMAKE_SOURCE_DIR}/runtime/tools/system_exit_report_test.cmake)
+        "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
+        "-DWORK=${CMAKE_BINARY_DIR}/system_exit_report_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
+        -P ${CMAKE_SOURCE_DIR}/runtime/tools/system_exit_report_test.cmake)
+    add_test(NAME android_controller_input COMMAND ${CMAKE_COMMAND}
+        "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
+        "-DWORK=${CMAKE_BINARY_DIR}/controller_input_java_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
+        -P ${CMAKE_SOURCE_DIR}/runtime/tools/controller_input_java_test.cmake)
     add_test(NAME android_touch_layout COMMAND ${CMAKE_COMMAND}
-      "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
-      "-DWORK=${CMAKE_BINARY_DIR}/touch_layout_java_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
-      -P ${CMAKE_SOURCE_DIR}/runtime/tools/touch_layout_java_test.cmake)
+        "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
+        "-DWORK=${CMAKE_BINARY_DIR}/touch_layout_java_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
+        -P ${CMAKE_SOURCE_DIR}/runtime/tools/touch_layout_java_test.cmake)
     add_test(NAME https_java_transport COMMAND ${CMAKE_COMMAND}
-      "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
-      "-DWORK=${CMAKE_BINARY_DIR}/https_java_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
-      -P ${CMAKE_SOURCE_DIR}/runtime/tools/https_java_test.cmake)
+        "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
+        "-DWORK=${CMAKE_BINARY_DIR}/https_java_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
+        -P ${CMAKE_SOURCE_DIR}/runtime/tools/https_java_test.cmake)
+    add_test(NAME android_startup_touch COMMAND ${CMAKE_COMMAND}
+        "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
+        "-DWORK=${CMAKE_BINARY_DIR}/startup_touch_java_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
+        -P ${CMAKE_SOURCE_DIR}/runtime/tools/startup_touch_java_test.cmake)
     add_test(NAME android_display_mode COMMAND ${CMAKE_COMMAND}
-      "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
-      "-DWORK=${CMAKE_BINARY_DIR}/display_mode_java_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
-      -P ${CMAKE_SOURCE_DIR}/runtime/tools/display_mode_java_test.cmake)
+        "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
+        "-DWORK=${CMAKE_BINARY_DIR}/display_mode_java_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
+        -P ${CMAKE_SOURCE_DIR}/runtime/tools/display_mode_java_test.cmake)
     add_test(NAME android_phone_rumble COMMAND ${CMAKE_COMMAND}
-      "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
-      "-DWORK=${CMAKE_BINARY_DIR}/phone_rumble_java_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
-      -P ${CMAKE_SOURCE_DIR}/runtime/tools/phone_rumble_java_test.cmake)
+        "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
+        "-DWORK=${CMAKE_BINARY_DIR}/phone_rumble_java_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
+        -P ${CMAKE_SOURCE_DIR}/runtime/tools/phone_rumble_java_test.cmake)
     add_test(NAME android_heat_guard_device COMMAND ${CMAKE_COMMAND}
-      "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
-      "-DWORK=${CMAKE_BINARY_DIR}/heat_guard_java_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
-      -P ${CMAKE_SOURCE_DIR}/runtime/tools/heat_guard_java_test.cmake)
+        "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
+        "-DWORK=${CMAKE_BINARY_DIR}/heat_guard_java_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
+        -P ${CMAKE_SOURCE_DIR}/runtime/tools/heat_guard_java_test.cmake)
     add_test(NAME android_memory_pressure COMMAND ${CMAKE_COMMAND}
-      "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
-      "-DWORK=${CMAKE_BINARY_DIR}/memory_pressure_java_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
-      -P ${CMAKE_SOURCE_DIR}/runtime/tools/memory_pressure_java_test.cmake)
+        "-DJAVAC=${Java_JAVAC_EXECUTABLE}" "-DJAVA=${Java_JAVA_EXECUTABLE}"
+        "-DWORK=${CMAKE_BINARY_DIR}/memory_pressure_java_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
+        -P ${CMAKE_SOURCE_DIR}/runtime/tools/memory_pressure_java_test.cmake)
   endif()
 endif()
 
 if(Python3_Interpreter_FOUND AND NOT ANDROID)
   add_test(NAME catalogue_pilots COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_SOURCE_DIR}/tools/catalogue/test_pilots.py $<TARGET_FILE:mod_package_test>)
+      ${CMAKE_SOURCE_DIR}/tools/catalogue/test_pilots.py $<TARGET_FILE:mod_package_test>)
   add_test(NAME story_notebook_required COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_SOURCE_DIR}/tools/catalogue/test_story_notebook.py $<TARGET_FILE:mod_package_test>)
+      ${CMAKE_SOURCE_DIR}/tools/catalogue/test_story_notebook.py $<TARGET_FILE:mod_package_test>)
 endif()
 
 add_executable(guest_settings_test runtime/tools/guest_settings_test.cpp)
@@ -2029,17 +2192,17 @@ add_test(NAME guest_audio_output_invalid_volume COMMAND guest_audio_output_test 
 # Key selection uses only extract_test's authored encrypted disc and made-up keys.
 if(Python3_Interpreter_FOUND AND NOT ANDROID)
   add_test(NAME setup_keys COMMAND ${CMAKE_COMMAND} -E env
-    WWHD_KEY_TEST_EXTRACTOR=$<TARGET_FILE:wwhd-extract>
-    WWHD_KEY_TEST_FIXTURE_BUILDER=$<TARGET_FILE:extract_test>
-    "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/installer/test_setup_keys.py")
+      WWHD_KEY_TEST_EXTRACTOR=$<TARGET_FILE:wwhd-extract>
+      WWHD_KEY_TEST_FIXTURE_BUILDER=$<TARGET_FILE:extract_test>
+      "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/installer/test_setup_keys.py")
 endif()
 
 # Synthetic setup build -> persisted host preference -> guest package enable gate.
 if(Python3_Interpreter_FOUND AND NOT ANDROID)
   add_test(NAME setup_code_mods COMMAND ${CMAKE_COMMAND} -E env
-    WWHD_NO_AUDIO=1 WWHD_SETUP_MOD_PACKAGE_TEST=$<TARGET_FILE:mod_package_test>
-    "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/installer/test_setup.py"
-    CodeModsBuild.test_setup_install_publishes_choice_settings_and_variant)
+      WWHD_NO_AUDIO=1 WWHD_SETUP_MOD_PACKAGE_TEST=$<TARGET_FILE:mod_package_test>
+      "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/installer/test_setup.py"
+      CodeModsBuild.test_setup_install_publishes_choice_settings_and_variant)
 endif()
 
 # Synthetic surround checks run without opening any host audio device or using game assets.
@@ -2092,6 +2255,21 @@ target_compile_options(mods_model_test PRIVATE -UNDEBUG)
 target_link_libraries(mods_model_test PRIVATE ZLIB::ZLIB Threads::Threads)
 add_test(NAME mods_model COMMAND mods_model_test)
 
+# a save folder chosen in the Saves tab, e.g. a cloud folder (mods/save_folder.h, issue #190)
+add_executable(randomizer_paths_test runtime/tools/randomizer_paths_test.cpp)
+target_include_directories(randomizer_paths_test PRIVATE runtime/include runtime/src)
+target_compile_options(randomizer_paths_test PRIVATE -UNDEBUG)
+add_test(NAME randomizer_paths COMMAND randomizer_paths_test)
+add_executable(randomizer_spoiler_test runtime/tools/randomizer_spoiler_test.cpp)
+target_include_directories(randomizer_spoiler_test PRIVATE runtime/src)
+target_compile_options(randomizer_spoiler_test PRIVATE -UNDEBUG)
+add_test(NAME randomizer_spoiler COMMAND randomizer_spoiler_test)
+add_executable(save_folder_test runtime/tools/save_folder_test.cpp)
+target_include_directories(save_folder_test PRIVATE runtime/src)
+target_compile_options(save_folder_test PRIVATE -UNDEBUG)
+target_link_libraries(save_folder_test PRIVATE Threads::Threads)
+add_test(NAME save_folder COMMAND save_folder_test)
+
 add_executable(mod_setup_run_test runtime/tools/mod_setup_run_test.cpp)
 target_include_directories(mod_setup_run_test PRIVATE runtime/src)
 target_compile_options(mod_setup_run_test PRIVATE -UNDEBUG)
@@ -2099,6 +2277,12 @@ add_test(NAME mod_setup_run COMMAND mod_setup_run_test)
 
 
 if(NOT ANDROID)
+  # Settings dialogs with a controller (overlay/popup.h, gamepad_nav.h): real ImGui frames, no window or SDL
+  add_executable(popup_pad_test runtime/tools/popup_pad_test.cpp)
+  target_include_directories(popup_pad_test PRIVATE runtime/src)
+  target_compile_options(popup_pad_test PRIVATE -UNDEBUG)
+  target_link_libraries(popup_pad_test PRIVATE imgui)
+  add_test(NAME popup_pad COMMAND popup_pad_test)
   find_package(SDL3 CONFIG QUIET)
   if(SDL3_FOUND)
     add_executable(mod_restart_ui_test runtime/tools/mod_restart_ui_test.cpp runtime/third_party/imgui/backends/imgui_impl_sdlrenderer3.cpp)
@@ -2127,7 +2311,7 @@ if(NOT ANDROID)
     # Settings dialogs close by their X, a tap outside, Esc and B; the Gyro dialog's Close stays on screen;
     # Android's Settings sizes by screen (overlay/popup.h, gyro_popup.h, mobile_ui.h)
     add_executable(settings_popup_ui_test runtime/tools/settings_popup_ui_test.cpp runtime/third_party/imgui/backends/imgui_impl_sdlrenderer3.cpp
-      runtime/src/input_map.cpp runtime/src/overlay/text_field.cpp runtime/src/overlay/extensions.cpp ${MOTION_SOURCES})
+        runtime/src/input_map.cpp runtime/src/overlay/text_field.cpp runtime/src/overlay/extensions.cpp ${MOTION_SOURCES})
     target_include_directories(settings_popup_ui_test PRIVATE runtime/src runtime/include)
     target_compile_options(settings_popup_ui_test PRIVATE -UNDEBUG)
     target_link_libraries(settings_popup_ui_test PRIVATE imgui SDL3::SDL3 Threads::Threads)
@@ -2135,7 +2319,7 @@ if(NOT ANDROID)
     # Controls > Set up controller: the setup's steps by touch and by controller, the Move / Take off
     # question, Controller details (overlay/controller_setup.h, controller_details.h)
     add_executable(controller_setup_test runtime/tools/controller_setup_test.cpp runtime/third_party/imgui/backends/imgui_impl_sdlrenderer3.cpp
-      runtime/src/input_map.cpp)
+        runtime/src/input_map.cpp)
     target_include_directories(controller_setup_test PRIVATE runtime/src runtime/include)
     target_compile_options(controller_setup_test PRIVATE -UNDEBUG)
     target_link_libraries(controller_setup_test PRIVATE imgui SDL3::SDL3 Threads::Threads)
@@ -2151,23 +2335,24 @@ endif()
 
 if(NOT ANDROID AND SDL3_FOUND AND Python3_Interpreter_FOUND)
   add_executable(mod_oneclick_flow_test runtime/tools/mod_oneclick_flow_test.cpp
-    runtime/third_party/imgui/backends/imgui_impl_sdlrenderer3.cpp runtime/src/mods/code_mods.cpp
-    runtime/src/mods/manager.cpp runtime/src/mods/traversal_settings.cpp runtime/src/mods/packages.cpp ${WWHD_NPC_CATALOGUE} runtime/src/mods/guest_png.cpp
-    runtime/src/mods/mod_archive.cpp runtime/src/mods/content.cpp runtime/src/mods/cemu_pack.cpp runtime/src/guest_addr_identity.c
-    runtime/src/overlay/extensions.cpp runtime/src/overlay/text_field.cpp runtime/src/mods/required.cpp ${WWHD_BUILD_INFO})
+      runtime/third_party/imgui/backends/imgui_impl_sdlrenderer3.cpp runtime/src/mods/code_mods.cpp
+      runtime/src/mods/manager.cpp runtime/src/mods/traversal_settings.cpp runtime/src/mods/packages.cpp ${WWHD_NPC_CATALOGUE} runtime/src/mods/guest_png.cpp
+      runtime/src/mods/mod_archive.cpp runtime/src/mods/content.cpp runtime/src/mods/cemu_pack.cpp runtime/src/guest_addr_identity.c
+      runtime/src/overlay/extensions.cpp runtime/src/overlay/text_field.cpp runtime/src/mods/required.cpp ${WWHD_BUILD_INFO})
   target_include_directories(mod_oneclick_flow_test PRIVATE runtime/src runtime/include)
   target_compile_options(mod_oneclick_flow_test PRIVATE -UNDEBUG)
-  target_link_libraries(mod_oneclick_flow_test PRIVATE imgui SDL3::SDL3 ZLIB::ZLIB Threads::Threads ${CMAKE_DL_LIBS})
+  target_link_libraries(mod_oneclick_flow_test PRIVATE wwhd_gcmodel imgui SDL3::SDL3 ZLIB::ZLIB Threads::Threads ${CMAKE_DL_LIBS})
   add_test(NAME mod_oneclick_flow COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/runtime/tools/test_mod_oneclick_flow.py $<TARGET_FILE:mod_oneclick_flow_test>)
 endif()
 
 add_test(NAME mod_setup_acceptance COMMAND mod_package_test --setup-acceptance)
+add_test(NAME mod_player_models COMMAND mod_package_test --player-models)
 
 # Experimental mods: flag, list filter, save backup before enabling, retention, staged restore.
 add_executable(mod_experimental_test runtime/tools/mod_experimental_test.cpp runtime/src/mods/manager.cpp runtime/src/mods/traversal_settings.cpp runtime/src/mods/packages.cpp ${WWHD_NPC_CATALOGUE} runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp runtime/src/mods/content.cpp runtime/src/mods/cemu_pack.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(mod_experimental_test PRIVATE runtime/src runtime/include)
 target_compile_options(mod_experimental_test PRIVATE -UNDEBUG)
-target_link_libraries(mod_experimental_test PRIVATE ZLIB::ZLIB Threads::Threads ${CMAKE_DL_LIBS})
+target_link_libraries(mod_experimental_test PRIVATE wwhd_gcmodel ZLIB::ZLIB Threads::Threads ${CMAKE_DL_LIBS})
 foreach(mode schema store unicode delete manager)
   add_test(NAME mod_experimental_${mode} COMMAND mod_experimental_test ${mode})
 endforeach()
@@ -2184,15 +2369,15 @@ add_test(NAME gpu_start_guard COMMAND gpu_start_guard_test)
 
 # Synthetic native/semantic fetch parity, without guest memory or a GPU.
 add_executable(fetch_attributes_test runtime/tools/fetch_attributes_test.cpp
-  runtime/src/gx2/fetch_attributes.cpp runtime/third_party/cemu/fetch_shader_parse.cpp)
+    runtime/src/gx2/fetch_attributes.cpp runtime/third_party/cemu/fetch_shader_parse.cpp)
 target_include_directories(fetch_attributes_test PRIVATE runtime/src ${CEMU_DIR}
-  runtime/third_party/metal-cpp runtime/third_party/fmt/include)
+    runtime/third_party/metal-cpp runtime/third_party/fmt/include)
 target_compile_options(fetch_attributes_test PRIVATE -UNDEBUG "SHELL:-include \"${CEMU_DIR}/cemu_shim.h\"")
 add_test(NAME fetch_attributes_semantic_parity COMMAND fetch_attributes_test)
 # Cemu's StringBuf when allocations fail: every write stays in bounds.
 add_executable(stringbuf_test runtime/tools/stringbuf_test.cpp)
 target_include_directories(stringbuf_test PRIVATE runtime/src ${CEMU_DIR}
-  runtime/third_party/metal-cpp runtime/third_party/fmt/include)
+    runtime/third_party/metal-cpp runtime/third_party/fmt/include)
 target_compile_options(stringbuf_test PRIVATE -UNDEBUG "SHELL:-include \"${CEMU_DIR}/cemu_shim.h\"")
 target_link_libraries(stringbuf_test PRIVATE Threads::Threads)
 add_test(NAME stringbuf_out_of_memory COMMAND stringbuf_test)
@@ -2200,6 +2385,10 @@ add_executable(pipeline_identity_test runtime/tools/pipeline_identity_test.cpp)
 target_include_directories(pipeline_identity_test PRIVATE runtime/src)
 target_compile_options(pipeline_identity_test PRIVATE -UNDEBUG)
 add_test(NAME pipeline_identity_aliases COMMAND pipeline_identity_test)
+add_executable(warm_handover_test runtime/tools/warm_handover_test.cpp)
+target_include_directories(warm_handover_test PRIVATE runtime/src)
+target_compile_options(warm_handover_test PRIVATE -UNDEBUG)
+add_test(NAME warm_handover COMMAND warm_handover_test)
 add_executable(headstart_shader_record_test runtime/tools/headstart_shader_record_test.cpp)
 target_include_directories(headstart_shader_record_test PRIVATE runtime/src)
 target_compile_options(headstart_shader_record_test PRIVATE -UNDEBUG)
@@ -2213,9 +2402,9 @@ target_compile_options(setup_polish_test PRIVATE -UNDEBUG)
 add_test(NAME setup_polish COMMAND setup_polish_test)
 if(Java_JAVA_EXECUTABLE AND Java_JAVAC_EXECUTABLE)
   add_test(NAME android_setup_presentation COMMAND ${CMAKE_COMMAND}
-    "-DJAVA=${Java_JAVA_EXECUTABLE}" "-DJAVAC=${Java_JAVAC_EXECUTABLE}"
-    "-DWORK=${CMAKE_BINARY_DIR}/setup_presentation_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
-    -P ${CMAKE_SOURCE_DIR}/runtime/tools/setup_presentation_test.cmake)
+      "-DJAVA=${Java_JAVA_EXECUTABLE}" "-DJAVAC=${Java_JAVAC_EXECUTABLE}"
+      "-DWORK=${CMAKE_BINARY_DIR}/setup_presentation_test" "-DSOURCE=${CMAKE_SOURCE_DIR}"
+      -P ${CMAKE_SOURCE_DIR}/runtime/tools/setup_presentation_test.cmake)
 endif()
 
 # issue #112: menu toggle debounce and transition diagnostics, without game data.
@@ -2239,11 +2428,11 @@ if(NOT ANDROID)
   add_test(NAME gaming_mode_settings COMMAND gaming_mode_settings_test)
   set_tests_properties(gaming_mode_settings PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy")
   add_executable(overlay_input_integration_test runtime/tools/overlay_input_integration_test.cpp
-    runtime/src/overlay/controls_view.cpp
-    runtime/src/gfx/display_modes.cpp runtime/src/overlay/extensions.cpp runtime/src/input_map.cpp
-    runtime/src/rumble.cpp runtime/src/fixed_seed.cpp runtime/src/platform/input_sdl.cpp runtime/src/platform/mouse_sdl.cpp ${MOTION_SOURCES})
+      runtime/src/overlay/controls_view.cpp
+      runtime/src/gfx/display_modes.cpp runtime/src/overlay/extensions.cpp runtime/src/input_map.cpp
+      runtime/src/rumble.cpp runtime/src/fixed_seed.cpp runtime/src/platform/input_sdl.cpp runtime/src/platform/mouse_sdl.cpp ${MOTION_SOURCES})
   target_include_directories(overlay_input_integration_test PRIVATE ${IMGUI_DIR} runtime/src runtime/include
-    ${CEMU_DIR} ${CEMU_DIR}/Cafe ${CMAKE_SOURCE_DIR}/runtime/third_party/fmt/include)
+      ${CEMU_DIR} ${CEMU_DIR}/Cafe ${CMAKE_SOURCE_DIR}/runtime/third_party/fmt/include)
   target_compile_definitions(overlay_input_integration_test PRIVATE WWHD_HAS_VULKAN=1 WWHD_SDL_HOST=1 WWHD_TEST_GAMESCOPE=1)
   target_compile_options(overlay_input_integration_test PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
   target_link_options(overlay_input_integration_test PRIVATE -Wl,--gc-sections)
@@ -2265,7 +2454,7 @@ add_test(NAME crash_memory_disabled COMMAND crash_memory_test off)
 # the story notebook's page as a game layout: page state -> view, and the layout's draw (panes, texts,
 # cursor glide, animations) against recording fakes of story_lyt_screen / story_lyt_text / lyt_build
 add_executable(story_notebook_layout_test runtime/tools/story_notebook_layout_test.cpp runtime/src/mods/story_notebook_layout.cpp runtime/src/mods/story_notebook_layout_chart.cpp
-               runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp runtime/src/mods/story_notebook_layout_detail.cpp)
+    runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp runtime/src/mods/story_notebook_layout_detail.cpp)
 target_include_directories(story_notebook_layout_test PRIVATE runtime/include runtime/src runtime/src/mods)
 target_compile_options(story_notebook_layout_test PRIVATE -UNDEBUG)
 target_link_libraries(story_notebook_layout_test PRIVATE ZLIB::ZLIB)
@@ -2309,20 +2498,20 @@ endforeach()
 
 add_executable(vertex_format_policy_test runtime/tools/vertex_format_policy_test.cpp)
 target_include_directories(vertex_format_policy_test PRIVATE runtime/src
-  $<TARGET_PROPERTY:Vulkan::Vulkan,INTERFACE_INCLUDE_DIRECTORIES>)
+    $<TARGET_PROPERTY:Vulkan::Vulkan,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_options(vertex_format_policy_test PRIVATE -UNDEBUG)
 add_test(NAME vertex_format_policy COMMAND vertex_format_policy_test)
 # issue #207 driver troubleshooting: CPU vertex decoder and RelaxedPrecision strip
 add_executable(vertex_diagnostics_test runtime/tools/vertex_diagnostics_test.cpp)
 target_include_directories(vertex_diagnostics_test PRIVATE runtime/src ${CEMU_DIR}
-  runtime/third_party/metal-cpp runtime/third_party/fmt/include
-  $<TARGET_PROPERTY:Vulkan::Vulkan,INTERFACE_INCLUDE_DIRECTORIES>)
+    runtime/third_party/metal-cpp runtime/third_party/fmt/include
+    $<TARGET_PROPERTY:Vulkan::Vulkan,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_options(vertex_diagnostics_test PRIVATE -UNDEBUG "SHELL:-include \"${CEMU_DIR}/cemu_shim.h\"")
 add_test(NAME vertex_diagnostics COMMAND vertex_diagnostics_test)
 add_executable(vertex_cpu_classes_test runtime/tools/vertex_cpu_classes_test.cpp)
 target_include_directories(vertex_cpu_classes_test PRIVATE runtime/src ${CEMU_DIR}
-  runtime/third_party/metal-cpp runtime/third_party/fmt/include
-  $<TARGET_PROPERTY:Vulkan::Vulkan,INTERFACE_INCLUDE_DIRECTORIES>)
+    runtime/third_party/metal-cpp runtime/third_party/fmt/include
+    $<TARGET_PROPERTY:Vulkan::Vulkan,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_options(vertex_cpu_classes_test PRIVATE -UNDEBUG "SHELL:-include \"${CEMU_DIR}/cemu_shim.h\"")
 add_test(NAME vertex_cpu_classes COMMAND vertex_cpu_classes_test)
 
@@ -2337,6 +2526,11 @@ add_executable(camera_mouse_test runtime/tools/camera_mouse_test.cpp)
 target_include_directories(camera_mouse_test PRIVATE runtime/src)
 target_compile_options(camera_mouse_test PRIVATE -UNDEBUG)
 add_test(NAME camera_mouse COMMAND camera_mouse_test)
+
+add_executable(cannon_mouse_test runtime/tools/cannon_mouse_test.cpp runtime/src/mods/camera.cpp runtime/src/guest_addr_identity.c)
+target_include_directories(cannon_mouse_test PRIVATE runtime/src runtime/include)
+target_compile_options(cannon_mouse_test PRIVATE -UNDEBUG)
+add_test(NAME cannon_mouse COMMAND cannon_mouse_test)
 
 add_executable(camera_swipe_test runtime/tools/camera_swipe_test.cpp)
 target_include_directories(camera_swipe_test PRIVATE runtime/src)
@@ -2730,11 +2924,11 @@ foreach(STORY_NATIVE_OBSERVATION_TARGET IN LISTS STORY_NATIVE_OBSERVATION_TARGET
   get_target_property(STORY_NATIVE_OBSERVATION_SOURCES ${STORY_NATIVE_OBSERVATION_TARGET} SOURCES)
   if(STORY_NATIVE_OBSERVATION_SOURCES MATCHES "story_native_event_observation.cpp")
     foreach(STORY_NATIVE_GRAMMAR_SOURCE IN ITEMS
-        runtime/src/mods/story_native_event_program.cpp
-        runtime/src/mods/story_native_event_image.cpp
-        runtime/src/mods/story_native_camera_image.cpp
-        runtime/src/mods/story_native_turn_camera_image.cpp
-        runtime/src/mods/story_native_turn_camera_observation.cpp)
+          runtime/src/mods/story_native_event_program.cpp
+          runtime/src/mods/story_native_event_image.cpp
+          runtime/src/mods/story_native_camera_image.cpp
+          runtime/src/mods/story_native_turn_camera_image.cpp
+          runtime/src/mods/story_native_turn_camera_observation.cpp)
       if(NOT STORY_NATIVE_OBSERVATION_SOURCES MATCHES "${STORY_NATIVE_GRAMMAR_SOURCE}")
         target_sources(${STORY_NATIVE_OBSERVATION_TARGET} PRIVATE ${STORY_NATIVE_GRAMMAR_SOURCE})
       endif()
@@ -2824,16 +3018,16 @@ target_compile_options(story_native_manager_cancel_test PRIVATE -UNDEBUG)
 add_test(NAME story_native_manager_cancel COMMAND story_native_manager_cancel_test)
 
 add_executable(story_native_camera_cancel_barrier_test
-  runtime/tools/story_native_camera_cancel_barrier_test.cpp
-  runtime/src/mods/story_native_camera_cancel_barrier.cpp
-  runtime/src/mods/story_native_manager_cancel.cpp
-  runtime/src/mods/story_native_event_observation.cpp
-  runtime/src/mods/story_native_event_program.cpp
-  runtime/src/mods/story_native_event_image.cpp
-  runtime/src/mods/story_native_turn_camera_image.cpp
-  runtime/src/mods/story_native_camera_image.cpp
-  runtime/src/mods/story_native_turn_camera_observation.cpp
-  runtime/src/guest_addr_identity.c)
+    runtime/tools/story_native_camera_cancel_barrier_test.cpp
+    runtime/src/mods/story_native_camera_cancel_barrier.cpp
+    runtime/src/mods/story_native_manager_cancel.cpp
+    runtime/src/mods/story_native_event_observation.cpp
+    runtime/src/mods/story_native_event_program.cpp
+    runtime/src/mods/story_native_event_image.cpp
+    runtime/src/mods/story_native_turn_camera_image.cpp
+    runtime/src/mods/story_native_camera_image.cpp
+    runtime/src/mods/story_native_turn_camera_observation.cpp
+    runtime/src/guest_addr_identity.c)
 target_include_directories(story_native_camera_cancel_barrier_test PRIVATE runtime/include runtime/src)
 target_compile_options(story_native_camera_cancel_barrier_test PRIVATE -UNDEBUG)
 add_test(NAME story_native_camera_cancel_barrier_contract COMMAND story_native_camera_cancel_barrier_test)
@@ -2875,28 +3069,28 @@ add_test(NAME story_native_wait_run_footprint_contract COMMAND story_native_wait
 get_target_property(STORY_NATIVE_RUN_RESTORE_SOURCES story_native_wait_controller_test SOURCES)
 list(REMOVE_ITEM STORY_NATIVE_RUN_RESTORE_SOURCES runtime/tools/story_native_wait_controller_test.cpp)
 list(APPEND STORY_NATIVE_RUN_RESTORE_SOURCES
- runtime/src/mods/story_native_wait_runtime_controller.cpp
- runtime/src/mods/story_native_wait_runtime_backend.cpp
- runtime/src/mods/story_native_wait_runtime_terminal.cpp
- runtime/src/mods/story_native_wait_owned_routes.cpp
- runtime/src/mods/story_native_people_bridge.cpp
- runtime/src/mods/story_native_people_admission.cpp
- runtime/src/mods/story_native_people_events.cpp
- runtime/src/mods/story_native_wait_actor_cast.cpp
- runtime/src/mods/story_native_wait_runtime_consumers.cpp
- runtime/src/mods/story_native_wait_runtime_route_capture.cpp
- runtime/src/mods/story_native_people_pose_capture.cpp
- runtime/src/mods/story_native_people_pose_plan.cpp
- runtime/src/mods/story_native_camera_capture.cpp
- runtime/src/mods/story_native_camera_restore.cpp
- runtime/src/mods/story_native_wait_detach_plan.cpp
- runtime/src/mods/story_native_wait_consumer_write.cpp
- runtime/src/mods/story_native_wait_run_footprint.cpp
- runtime/src/mods/story_native_event_game_thread.cpp
- runtime/src/mods/story_native_event_end_guard.cpp
- runtime/src/mods/story_native_stage_owner_observer.cpp
- runtime/src/mods/story_native_stage_owner.cpp
- ${STORY_NATIVE_STAGE_RESTORE_INSPECT_SOURCES})
+    runtime/src/mods/story_native_wait_runtime_controller.cpp
+    runtime/src/mods/story_native_wait_runtime_backend.cpp
+    runtime/src/mods/story_native_wait_runtime_terminal.cpp
+    runtime/src/mods/story_native_wait_owned_routes.cpp
+    runtime/src/mods/story_native_people_bridge.cpp
+    runtime/src/mods/story_native_people_admission.cpp
+    runtime/src/mods/story_native_people_events.cpp
+    runtime/src/mods/story_native_wait_actor_cast.cpp
+    runtime/src/mods/story_native_wait_runtime_consumers.cpp
+    runtime/src/mods/story_native_wait_runtime_route_capture.cpp
+    runtime/src/mods/story_native_people_pose_capture.cpp
+    runtime/src/mods/story_native_people_pose_plan.cpp
+    runtime/src/mods/story_native_camera_capture.cpp
+    runtime/src/mods/story_native_camera_restore.cpp
+    runtime/src/mods/story_native_wait_detach_plan.cpp
+    runtime/src/mods/story_native_wait_consumer_write.cpp
+    runtime/src/mods/story_native_wait_run_footprint.cpp
+    runtime/src/mods/story_native_event_game_thread.cpp
+    runtime/src/mods/story_native_event_end_guard.cpp
+    runtime/src/mods/story_native_stage_owner_observer.cpp
+    runtime/src/mods/story_native_stage_owner.cpp
+    ${STORY_NATIVE_STAGE_RESTORE_INSPECT_SOURCES})
 list(REMOVE_DUPLICATES STORY_NATIVE_RUN_RESTORE_SOURCES)
 add_executable(story_native_wait_run_restore_test runtime/tools/story_native_wait_run_restore_test.cpp ${STORY_NATIVE_RUN_RESTORE_SOURCES})
 target_include_directories(story_native_wait_run_restore_test PRIVATE runtime/include runtime/src)
@@ -2905,8 +3099,8 @@ target_link_libraries(story_native_wait_run_restore_test PRIVATE Threads::Thread
 add_test(NAME story_native_wait_run_restore_contract COMMAND story_native_wait_run_restore_test)
 target_sources(story_native_wait_run_restore_test PRIVATE runtime/src/mods/story_native_camera_guard.cpp)
 target_sources(story_native_wait_run_restore_test PRIVATE
- runtime/src/mods/story_native_wait_runtime_cancel_camera.cpp
- runtime/src/mods/story_native_camera_cancel_barrier.cpp)
+    runtime/src/mods/story_native_wait_runtime_cancel_camera.cpp
+    runtime/src/mods/story_native_camera_cancel_barrier.cpp)
 target_sources(story_native_wait_run_restore_test PRIVATE runtime/src/native_quiescence.cpp)
 
 target_sources(guest_hooks_test PRIVATE runtime/src/native_quiescence.cpp)
@@ -2923,7 +3117,7 @@ target_include_directories(native_quiescence_test PRIVATE
     runtime/third_party/cemu runtime/third_party/cemu/Cafe
     runtime/third_party/fmt/include runtime/third_party/imgui)
 target_compile_options(native_quiescence_test PRIVATE -UNDEBUG -O1 -ffunction-sections -fdata-sections)
-  target_link_options(native_quiescence_test PRIVATE -Wl,--gc-sections)
+target_link_options(native_quiescence_test PRIVATE -Wl,--gc-sections)
 target_link_libraries(native_quiescence_test PRIVATE Threads::Threads)
 add_test(NAME native_quiescence COMMAND native_quiescence_test)
 
@@ -2937,24 +3131,24 @@ target_sources(native_quiescence_test PRIVATE runtime/src/mods/story_native_stag
 
 # Partial forced cancellation receipts remain distinct from normal completion.
 add_executable(story_native_cancel_observation_test
- runtime/tools/story_native_cancel_observation_test.cpp
- runtime/src/mods/story_native_cancel_observation.cpp
- runtime/src/mods/story_native_cancel_pose_capture.cpp
- runtime/src/mods/story_native_people_pose_capture.cpp
- runtime/src/mods/story_native_camera_cancel_barrier.cpp
- runtime/src/mods/story_native_manager_cancel.cpp
- runtime/src/mods/story_native_event_observation.cpp
- runtime/src/mods/story_native_event_program.cpp
- runtime/src/mods/story_native_event_image.cpp
- runtime/src/mods/story_native_turn_camera_image.cpp
- runtime/src/mods/story_native_camera_image.cpp
- runtime/src/mods/story_native_turn_camera_observation.cpp
- runtime/src/mods/story_native_people_pose_plan.cpp
- runtime/src/mods/story_native_people_cancel_refresh.cpp
- runtime/src/mods/story_native_event_depth.cpp
- runtime/src/mods/story_native_outer_return.cpp
- runtime/src/native_quiescence.cpp
- runtime/src/guest_addr_identity.c)
+    runtime/tools/story_native_cancel_observation_test.cpp
+    runtime/src/mods/story_native_cancel_observation.cpp
+    runtime/src/mods/story_native_cancel_pose_capture.cpp
+    runtime/src/mods/story_native_people_pose_capture.cpp
+    runtime/src/mods/story_native_camera_cancel_barrier.cpp
+    runtime/src/mods/story_native_manager_cancel.cpp
+    runtime/src/mods/story_native_event_observation.cpp
+    runtime/src/mods/story_native_event_program.cpp
+    runtime/src/mods/story_native_event_image.cpp
+    runtime/src/mods/story_native_turn_camera_image.cpp
+    runtime/src/mods/story_native_camera_image.cpp
+    runtime/src/mods/story_native_turn_camera_observation.cpp
+    runtime/src/mods/story_native_people_pose_plan.cpp
+    runtime/src/mods/story_native_people_cancel_refresh.cpp
+    runtime/src/mods/story_native_event_depth.cpp
+    runtime/src/mods/story_native_outer_return.cpp
+    runtime/src/native_quiescence.cpp
+    runtime/src/guest_addr_identity.c)
 target_include_directories(story_native_cancel_observation_test PRIVATE runtime/include runtime/src)
 target_compile_options(story_native_cancel_observation_test PRIVATE -UNDEBUG)
 target_link_libraries(story_native_cancel_observation_test PRIVATE Threads::Threads)
@@ -2964,11 +3158,11 @@ add_test(NAME story_native_cancel_observation_contract COMMAND story_native_canc
 get_target_property(STORY_NATIVE_CANCEL_WRITE_TEST_SOURCES story_native_cancel_observation_test SOURCES)
 list(REMOVE_ITEM STORY_NATIVE_CANCEL_WRITE_TEST_SOURCES runtime/tools/story_native_cancel_observation_test.cpp)
 add_executable(story_native_cancel_consumer_write_test
- runtime/tools/story_native_cancel_consumer_write_test.cpp
- ${STORY_NATIVE_CANCEL_WRITE_TEST_SOURCES}
- runtime/src/mods/story_native_cancel_consumer_write.cpp
- runtime/src/mods/story_native_camera_restore.cpp
- runtime/src/mods/story_native_camera_guard.cpp)
+    runtime/tools/story_native_cancel_consumer_write_test.cpp
+    ${STORY_NATIVE_CANCEL_WRITE_TEST_SOURCES}
+    runtime/src/mods/story_native_cancel_consumer_write.cpp
+    runtime/src/mods/story_native_camera_restore.cpp
+    runtime/src/mods/story_native_camera_guard.cpp)
 target_include_directories(story_native_cancel_consumer_write_test PRIVATE runtime/include runtime/src)
 target_compile_options(story_native_cancel_consumer_write_test PRIVATE -UNDEBUG)
 target_link_libraries(story_native_cancel_consumer_write_test PRIVATE Threads::Threads)
@@ -2978,23 +3172,23 @@ add_test(NAME story_native_cancel_consumer_write_contract COMMAND story_native_c
 get_target_property(STORY_CONTROLLER_CANCEL_SOURCES story_native_wait_controller_test SOURCES)
 list(REMOVE_ITEM STORY_CONTROLLER_CANCEL_SOURCES runtime/tools/story_native_wait_controller_test.cpp)
 list(APPEND STORY_CONTROLLER_CANCEL_SOURCES
- runtime/tools/story_native_wait_controller_cancel_test.cpp
- runtime/src/mods/story_native_wait_controller_cancel.cpp
- runtime/src/mods/story_native_event_install_cancel.cpp
- runtime/src/mods/story_native_cancel_observation.cpp
- runtime/src/mods/story_native_cancel_pose_capture.cpp
- runtime/src/mods/story_native_cancel_consumer_write.cpp
- runtime/src/mods/story_native_manager_cancel.cpp
- runtime/src/mods/story_native_camera_cancel_barrier.cpp
- runtime/src/mods/story_native_people_cancel_refresh.cpp
- runtime/src/mods/story_native_people_pose_capture.cpp
- runtime/src/mods/story_native_people_pose_plan.cpp
- runtime/src/mods/story_native_camera_capture.cpp
- runtime/src/mods/story_native_camera_restore.cpp
- runtime/src/mods/story_native_camera_guard.cpp
- runtime/src/mods/story_native_outer_return.cpp
- runtime/src/mods/story_native_stage_owner.cpp
- runtime/src/native_quiescence.cpp)
+    runtime/tools/story_native_wait_controller_cancel_test.cpp
+    runtime/src/mods/story_native_wait_controller_cancel.cpp
+    runtime/src/mods/story_native_event_install_cancel.cpp
+    runtime/src/mods/story_native_cancel_observation.cpp
+    runtime/src/mods/story_native_cancel_pose_capture.cpp
+    runtime/src/mods/story_native_cancel_consumer_write.cpp
+    runtime/src/mods/story_native_manager_cancel.cpp
+    runtime/src/mods/story_native_camera_cancel_barrier.cpp
+    runtime/src/mods/story_native_people_cancel_refresh.cpp
+    runtime/src/mods/story_native_people_pose_capture.cpp
+    runtime/src/mods/story_native_people_pose_plan.cpp
+    runtime/src/mods/story_native_camera_capture.cpp
+    runtime/src/mods/story_native_camera_restore.cpp
+    runtime/src/mods/story_native_camera_guard.cpp
+    runtime/src/mods/story_native_outer_return.cpp
+    runtime/src/mods/story_native_stage_owner.cpp
+    runtime/src/native_quiescence.cpp)
 list(REMOVE_DUPLICATES STORY_CONTROLLER_CANCEL_SOURCES)
 add_executable(story_native_wait_controller_cancel_test ${STORY_CONTROLLER_CANCEL_SOURCES})
 target_include_directories(story_native_wait_controller_cancel_test PRIVATE runtime/include runtime/src)
@@ -3006,13 +3200,13 @@ add_test(NAME story_native_wait_controller_cancel_contract COMMAND story_native_
 get_target_property(STORY_INSTALL_CANCEL_SOURCES story_native_cancel_observation_test SOURCES)
 list(REMOVE_ITEM STORY_INSTALL_CANCEL_SOURCES runtime/tools/story_native_cancel_observation_test.cpp)
 list(APPEND STORY_INSTALL_CANCEL_SOURCES
- runtime/tools/story_native_event_install_cancel_test.cpp
- runtime/src/mods/story_native_event_install.cpp
- runtime/src/mods/story_native_event_install_cancel.cpp
- runtime/src/mods/story_native_event_lease.cpp
- runtime/src/mods/story_native_manager_terminal.cpp
- runtime/src/mods/story_native_camera_return.cpp
- runtime/src/mods/story_native_stage_owner.cpp)
+    runtime/tools/story_native_event_install_cancel_test.cpp
+    runtime/src/mods/story_native_event_install.cpp
+    runtime/src/mods/story_native_event_install_cancel.cpp
+    runtime/src/mods/story_native_event_lease.cpp
+    runtime/src/mods/story_native_manager_terminal.cpp
+    runtime/src/mods/story_native_camera_return.cpp
+    runtime/src/mods/story_native_stage_owner.cpp)
 list(REMOVE_DUPLICATES STORY_INSTALL_CANCEL_SOURCES)
 add_executable(story_native_event_install_cancel_test ${STORY_INSTALL_CANCEL_SOURCES})
 target_include_directories(story_native_event_install_cancel_test PRIVATE runtime/include runtime/src)
@@ -3022,16 +3216,16 @@ add_test(NAME story_native_event_install_cancel_contract COMMAND story_native_ev
 # Context's dormant cancellation continuation uses genuine phased core methods;
 # the restore-only fixture supplies no-model/refusal-only production factories.
 target_sources(story_native_wait_run_restore_test PRIVATE
- runtime/src/mods/story_native_wait_controller_cancel.cpp
- runtime/src/mods/story_native_event_install_cancel.cpp
- runtime/src/mods/story_native_cancel_observation.cpp
- runtime/src/mods/story_native_people_cancel_refresh.cpp)
+    runtime/src/mods/story_native_wait_controller_cancel.cpp
+    runtime/src/mods/story_native_event_install_cancel.cpp
+    runtime/src/mods/story_native_cancel_observation.cpp
+    runtime/src/mods/story_native_people_cancel_refresh.cpp)
 target_sources(story_native_wait_run_restore_test PRIVATE runtime/src/mods/story_native_outer_return.cpp)
 
 # Dormant saved native model/resource footprint comparison; no load authority.
 add_executable(story_native_model_saved_graph_test
- runtime/tools/story_native_model_saved_graph_test.cpp
- runtime/src/mods/story_native_model_saved_graph.cpp)
+    runtime/tools/story_native_model_saved_graph_test.cpp
+    runtime/src/mods/story_native_model_saved_graph.cpp)
 target_include_directories(story_native_model_saved_graph_test PRIVATE runtime/include runtime/src)
 target_compile_options(story_native_model_saved_graph_test PRIVATE -UNDEBUG)
 add_test(NAME story_native_model_saved_graph_contract COMMAND story_native_model_saved_graph_test)
@@ -3044,34 +3238,34 @@ add_test(NAME story_native_scene_manifest_contract COMMAND story_native_scene_ma
 
 # Pure typed native-scene compilation; no guest or runtime activation.
 add_executable(story_native_scene_compile_test
- runtime/tools/story_native_scene_compile_test.cpp
- runtime/src/mods/story_native_scene_compile.cpp
- runtime/src/mods/story_native_event_program.cpp
- runtime/src/mods/story_native_event_image.cpp
- runtime/src/mods/story_native_turn_camera_image.cpp
- runtime/src/mods/story_native_camera_image.cpp)
+    runtime/tools/story_native_scene_compile_test.cpp
+    runtime/src/mods/story_native_scene_compile.cpp
+    runtime/src/mods/story_native_event_program.cpp
+    runtime/src/mods/story_native_event_image.cpp
+    runtime/src/mods/story_native_turn_camera_image.cpp
+    runtime/src/mods/story_native_camera_image.cpp)
 target_include_directories(story_native_scene_compile_test PRIVATE runtime/include runtime/src)
 target_compile_options(story_native_scene_compile_test PRIVATE -UNDEBUG)
 add_test(NAME story_native_scene_compile_contract COMMAND story_native_scene_compile_test)
 
 # Committed native authoring requests are issued only inside final guest startup.
 set(STORY_NATIVE_SCENE_REQUEST_DEPS
- runtime/src/mods/story_native_scene_request.cpp
- runtime/src/mods/story_native_scene_compile.cpp
- runtime/src/mods/story_native_event_program.cpp
- runtime/src/mods/story_native_event_image.cpp
- runtime/src/mods/story_native_camera_image.cpp
- runtime/src/mods/story_native_turn_camera_image.cpp)
+    runtime/src/mods/story_native_scene_request.cpp
+    runtime/src/mods/story_native_scene_compile.cpp
+    runtime/src/mods/story_native_event_program.cpp
+    runtime/src/mods/story_native_event_image.cpp
+    runtime/src/mods/story_native_camera_image.cpp
+    runtime/src/mods/story_native_turn_camera_image.cpp)
 get_property(STORY_NATIVE_REQUEST_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(STORY_NATIVE_REQUEST_TARGET IN LISTS STORY_NATIVE_REQUEST_TARGETS)
- get_target_property(STORY_NATIVE_REQUEST_SOURCES ${STORY_NATIVE_REQUEST_TARGET} SOURCES)
- if(STORY_NATIVE_REQUEST_SOURCES MATCHES "story_native_wait_readiness.cpp" OR STORY_NATIVE_REQUEST_TARGET STREQUAL "guest_hooks_test")
-  foreach(STORY_NATIVE_REQUEST_DEP IN LISTS STORY_NATIVE_SCENE_REQUEST_DEPS)
-   if(NOT STORY_NATIVE_REQUEST_SOURCES MATCHES "${STORY_NATIVE_REQUEST_DEP}")
-    target_sources(${STORY_NATIVE_REQUEST_TARGET} PRIVATE ${STORY_NATIVE_REQUEST_DEP})
-   endif()
-  endforeach()
- endif()
+  get_target_property(STORY_NATIVE_REQUEST_SOURCES ${STORY_NATIVE_REQUEST_TARGET} SOURCES)
+  if(STORY_NATIVE_REQUEST_SOURCES MATCHES "story_native_wait_readiness.cpp" OR STORY_NATIVE_REQUEST_TARGET STREQUAL "guest_hooks_test")
+    foreach(STORY_NATIVE_REQUEST_DEP IN LISTS STORY_NATIVE_SCENE_REQUEST_DEPS)
+      if(NOT STORY_NATIVE_REQUEST_SOURCES MATCHES "${STORY_NATIVE_REQUEST_DEP}")
+        target_sources(${STORY_NATIVE_REQUEST_TARGET} PRIVATE ${STORY_NATIVE_REQUEST_DEP})
+      endif()
+    endforeach()
+  endif()
 endforeach()
 add_executable(story_native_scene_request_test runtime/tools/story_native_scene_request_test.cpp ${STORY_NATIVE_SCENE_REQUEST_DEPS})
 target_include_directories(story_native_scene_request_test PRIVATE runtime/include runtime/src)
@@ -3091,11 +3285,11 @@ target_sources(story_native_wait_run_restore_test PRIVATE runtime/src/mods/story
 get_target_property(STORY_NATIVE_SAVED_MODEL_SOURCES story_native_wait_run_restore_test SOURCES)
 list(REMOVE_ITEM STORY_NATIVE_SAVED_MODEL_SOURCES runtime/tools/story_native_wait_run_restore_test.cpp)
 add_executable(story_native_wait_saved_model_test runtime/tools/story_native_wait_saved_model_test.cpp
- ${STORY_NATIVE_SAVED_MODEL_SOURCES}
- runtime/src/mods/story_native_wait_runtime_model_graph.cpp
- runtime/src/mods/story_native_people_model_graph.cpp
- runtime/src/mods/story_native_uo_bfres_extent.cpp
- runtime/src/mods/story_native_refresh_dispatch_guard.cpp)
+    ${STORY_NATIVE_SAVED_MODEL_SOURCES}
+    runtime/src/mods/story_native_wait_runtime_model_graph.cpp
+    runtime/src/mods/story_native_people_model_graph.cpp
+    runtime/src/mods/story_native_uo_bfres_extent.cpp
+    runtime/src/mods/story_native_refresh_dispatch_guard.cpp)
 target_include_directories(story_native_wait_saved_model_test PRIVATE runtime/include runtime/src)
 target_compile_options(story_native_wait_saved_model_test PRIVATE -UNDEBUG)
 target_link_libraries(story_native_wait_saved_model_test PRIVATE Threads::Threads)
@@ -3157,7 +3351,7 @@ target_sources(guest_hooks_test PRIVATE runtime/src/mods/story_native_event_dept
 
 # Actual Context natural-completion receipt; no public status-to-proof adapter.
 foreach(_native_context_target story_native_wait_run_restore_test story_native_wait_saved_model_test story_native_wait_saved_turn_model_test)
- target_sources(${_native_context_target} PRIVATE runtime/src/mods/story_native_scene_completion.cpp)
+  target_sources(${_native_context_target} PRIVATE runtime/src/mods/story_native_scene_completion.cpp)
 endforeach()
 get_target_property(STORY_NATIVE_COMPLETION_SOURCES story_native_scene_request_test SOURCES)
 list(REMOVE_ITEM STORY_NATIVE_COMPLETION_SOURCES runtime/tools/story_native_scene_request_test.cpp)
@@ -3180,14 +3374,14 @@ add_test(NAME story_native_wait_saved_rebind_contract COMMAND story_native_wait_
 set(STORY_NATIVE_PLAYBACK_DEPS runtime/src/mods/story_native_scene_retire.cpp runtime/src/mods/story_native_scene_checkpoint_data.cpp runtime/src/mods/story_native_scene_checkpoint.cpp runtime/src/mods/story_native_scene_playback.cpp runtime/src/mods/story_native_scene_run_owner.cpp runtime/src/mods/story_native_scene_coverage.cpp runtime/src/mods/story_native_scene_completion.cpp)
 get_property(STORY_NATIVE_SCENE_LINK_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(STORY_NATIVE_SCENE_LINK_TARGET IN LISTS STORY_NATIVE_SCENE_LINK_TARGETS)
- get_target_property(STORY_NATIVE_SCENE_LINK_SOURCES ${STORY_NATIVE_SCENE_LINK_TARGET} SOURCES)
- if(STORY_NATIVE_SCENE_LINK_SOURCES MATCHES "runtime/src/mods/story_scenes.cpp")
-  foreach(STORY_NATIVE_PLAYBACK_DEP IN LISTS STORY_NATIVE_PLAYBACK_DEPS)
-   if(NOT STORY_NATIVE_SCENE_LINK_SOURCES MATCHES "${STORY_NATIVE_PLAYBACK_DEP}")
-    target_sources(${STORY_NATIVE_SCENE_LINK_TARGET} PRIVATE ${STORY_NATIVE_PLAYBACK_DEP})
-   endif()
-  endforeach()
- endif()
+  get_target_property(STORY_NATIVE_SCENE_LINK_SOURCES ${STORY_NATIVE_SCENE_LINK_TARGET} SOURCES)
+  if(STORY_NATIVE_SCENE_LINK_SOURCES MATCHES "runtime/src/mods/story_scenes.cpp")
+    foreach(STORY_NATIVE_PLAYBACK_DEP IN LISTS STORY_NATIVE_PLAYBACK_DEPS)
+      if(NOT STORY_NATIVE_SCENE_LINK_SOURCES MATCHES "${STORY_NATIVE_PLAYBACK_DEP}")
+        target_sources(${STORY_NATIVE_SCENE_LINK_TARGET} PRIVATE ${STORY_NATIVE_PLAYBACK_DEP})
+      endif()
+    endforeach()
+  endif()
 endforeach()
 add_executable(story_native_scene_playback_test runtime/tools/story_native_scene_playback_test.cpp ${STORY_NATIVE_PLAYBACK_DEPS} ${STORY_NATIVE_SCENE_REQUEST_DEPS})
 target_include_directories(story_native_scene_playback_test PRIVATE runtime/include runtime/src)
@@ -3204,15 +3398,15 @@ add_test(NAME story_native_scene_queue_contract COMMAND story_native_scene_queue
 
 # Opaque historical host Session caches (data-only until restored adoption).
 foreach(_saved_session_target story_native_wait_run_restore_test story_native_wait_saved_model_test story_native_wait_saved_turn_model_test story_native_wait_saved_rebind_test)
- target_sources(${_saved_session_target} PRIVATE runtime/src/mods/story_native_wait_saved_baseline.cpp runtime/src/mods/story_native_wait_journal_restore.cpp)
+  target_sources(${_saved_session_target} PRIVATE runtime/src/mods/story_native_wait_saved_baseline.cpp runtime/src/mods/story_native_wait_journal_restore.cpp)
 endforeach()
 
 # Dormant host Stage epoch continuation; no admission consumer is connected.
 add_executable(story_native_stage_binding_test
- runtime/tools/story_native_stage_binding_test.cpp
- runtime/src/mods/story_native_stage_binding.cpp
- runtime/src/mods/story_native_stage_owner.cpp
- runtime/src/native_quiescence.cpp)
+    runtime/tools/story_native_stage_binding_test.cpp
+    runtime/src/mods/story_native_stage_binding.cpp
+    runtime/src/mods/story_native_stage_owner.cpp
+    runtime/src/native_quiescence.cpp)
 target_include_directories(story_native_stage_binding_test PRIVATE runtime/include runtime/src)
 target_compile_options(story_native_stage_binding_test PRIVATE -UNDEBUG)
 target_link_libraries(story_native_stage_binding_test PRIVATE Threads::Threads)
@@ -3226,7 +3420,7 @@ add_test(NAME story_native_scene_run_owner_contract COMMAND story_native_scene_r
 
 # Private restored adoption core remains write/invoke/entry disabled.
 foreach(_restored_context_target story_native_wait_run_restore_test story_native_wait_saved_model_test story_native_wait_saved_turn_model_test story_native_wait_saved_rebind_test)
- target_sources(${_restored_context_target} PRIVATE runtime/src/mods/story_native_restore_claim.cpp runtime/src/mods/story_native_event_memory_restore.cpp runtime/src/mods/story_native_wait_controller_restore.cpp)
+  target_sources(${_restored_context_target} PRIVATE runtime/src/mods/story_native_restore_claim.cpp runtime/src/mods/story_native_event_memory_restore.cpp runtime/src/mods/story_native_wait_controller_restore.cpp)
 endforeach()
 get_target_property(STORY_NATIVE_ADOPT_SOURCES story_native_wait_saved_turn_model_test SOURCES)
 list(REMOVE_ITEM STORY_NATIVE_ADOPT_SOURCES runtime/tools/story_native_wait_saved_turn_model_test.cpp)
@@ -3238,7 +3432,7 @@ add_test(NAME story_native_wait_restored_adoption_contract COMMAND story_native_
 
 # Actual restored frontend swap is part of Context's private final proof.
 foreach(_resume_context_target story_native_wait_run_restore_test story_native_wait_saved_model_test story_native_wait_saved_turn_model_test story_native_wait_saved_rebind_test story_native_wait_restored_adoption_test)
- target_sources(${_resume_context_target} PRIVATE runtime/src/mods/story_native_scene_run_owner.cpp)
+  target_sources(${_resume_context_target} PRIVATE runtime/src/mods/story_native_scene_run_owner.cpp)
 endforeach()
 get_target_property(STORY_NATIVE_FINAL_RESUME_SOURCES story_native_wait_restored_adoption_test SOURCES)
 list(REMOVE_ITEM STORY_NATIVE_FINAL_RESUME_SOURCES runtime/tools/story_native_wait_restored_adoption_test.cpp)
@@ -3251,22 +3445,22 @@ add_test(NAME story_native_wait_restored_activation_contract COMMAND story_nativ
 # Persistent backend epoch handles share the dormant authenticated Stage cell.
 get_property(STORY_STAGE_CELL_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(STORY_STAGE_CELL_TARGET IN LISTS STORY_STAGE_CELL_TARGETS)
- get_target_property(STORY_STAGE_CELL_SOURCES ${STORY_STAGE_CELL_TARGET} SOURCES)
- if(STORY_STAGE_CELL_SOURCES MATCHES "runtime/src/mods/story_native_wait_runtime_backend.cpp" AND NOT STORY_STAGE_CELL_SOURCES MATCHES "runtime/src/mods/story_native_stage_binding.cpp")
-  target_sources(${STORY_STAGE_CELL_TARGET} PRIVATE runtime/src/mods/story_native_stage_binding.cpp)
- endif()
+  get_target_property(STORY_STAGE_CELL_SOURCES ${STORY_STAGE_CELL_TARGET} SOURCES)
+  if(STORY_STAGE_CELL_SOURCES MATCHES "runtime/src/mods/story_native_wait_runtime_backend.cpp" AND NOT STORY_STAGE_CELL_SOURCES MATCHES "runtime/src/mods/story_native_stage_binding.cpp")
+    target_sources(${STORY_STAGE_CELL_TARGET} PRIVATE runtime/src/mods/story_native_stage_binding.cpp)
+  endif()
 endforeach()
 
 # Actual active save gate: committed host registry, guarded save/load and
 # authentic post-service dormant adoption, including changed-view refusal.
 set(STORY_NATIVE_ACTIVE_GATE_TEST_SOURCES ${STORY_NATIVE_FINAL_RESUME_SOURCES}
- runtime/src/mods/story_native_wait_idle_snapshot.cpp
- runtime/src/mods/story_native_wait_session_idle.cpp
- runtime/src/mods/story_native_wait_active_save_gate.cpp
- runtime/src/mods/story_native_wait_save_gate.cpp
- runtime/src/mods/story_native_wait_preflight.cpp
- runtime/src/savestate_native_gate.cpp
- runtime/src/mods/story_native_stage_binding.cpp)
+    runtime/src/mods/story_native_wait_idle_snapshot.cpp
+    runtime/src/mods/story_native_wait_session_idle.cpp
+    runtime/src/mods/story_native_wait_active_save_gate.cpp
+    runtime/src/mods/story_native_wait_save_gate.cpp
+    runtime/src/mods/story_native_wait_preflight.cpp
+    runtime/src/savestate_native_gate.cpp
+    runtime/src/mods/story_native_stage_binding.cpp)
 list(REMOVE_DUPLICATES STORY_NATIVE_ACTIVE_GATE_TEST_SOURCES)
 add_executable(story_native_wait_active_save_gate_test runtime/tools/story_native_wait_active_save_gate_test.cpp ${STORY_NATIVE_ACTIVE_GATE_TEST_SOURCES})
 target_include_directories(story_native_wait_active_save_gate_test PRIVATE runtime/include runtime/src)
@@ -3277,10 +3471,10 @@ add_test(NAME story_native_wait_active_save_gate_contract COMMAND story_native_w
 # Strong historical frontend metadata is opaque host data, never saved authority.
 get_property(STORY_FRONTEND_CHECKPOINT_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(STORY_FRONTEND_CHECKPOINT_TARGET IN LISTS STORY_FRONTEND_CHECKPOINT_TARGETS)
- get_target_property(STORY_FRONTEND_CHECKPOINT_SOURCES ${STORY_FRONTEND_CHECKPOINT_TARGET} SOURCES)
- if(STORY_FRONTEND_CHECKPOINT_SOURCES MATCHES "runtime/src/mods/story_native_wait_runtime_controller.cpp" AND NOT STORY_FRONTEND_CHECKPOINT_SOURCES MATCHES "runtime/src/mods/story_native_scene_checkpoint_data.cpp")
-  target_sources(${STORY_FRONTEND_CHECKPOINT_TARGET} PRIVATE runtime/src/mods/story_native_scene_checkpoint_data.cpp)
- endif()
+  get_target_property(STORY_FRONTEND_CHECKPOINT_SOURCES ${STORY_FRONTEND_CHECKPOINT_TARGET} SOURCES)
+  if(STORY_FRONTEND_CHECKPOINT_SOURCES MATCHES "runtime/src/mods/story_native_wait_runtime_controller.cpp" AND NOT STORY_FRONTEND_CHECKPOINT_SOURCES MATCHES "runtime/src/mods/story_native_scene_checkpoint_data.cpp")
+    target_sources(${STORY_FRONTEND_CHECKPOINT_TARGET} PRIVATE runtime/src/mods/story_native_scene_checkpoint_data.cpp)
+  endif()
 endforeach()
 
 # Actual scheduler snapshot regression also uses the real monotonic game clock.
@@ -3367,10 +3561,10 @@ target_link_libraries(story_native_wait_session_pristine_test PRIVATE Threads::T
 add_test(NAME story_native_wait_session_pristine_contract COMMAND story_native_wait_session_pristine_test)
 get_property(STORY_NATIVE_PRISTINE_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(STORY_NATIVE_PRISTINE_TARGET IN LISTS STORY_NATIVE_PRISTINE_TARGETS)
- get_target_property(STORY_NATIVE_PRISTINE_SOURCES ${STORY_NATIVE_PRISTINE_TARGET} SOURCES)
- if(STORY_NATIVE_PRISTINE_SOURCES MATCHES "story_native_wait_active_save_gate\\.cpp")
-  target_sources(${STORY_NATIVE_PRISTINE_TARGET} PRIVATE runtime/src/mods/story_native_wait_session_pristine.cpp runtime/src/mods/story_native_wait_pristine_snapshot.cpp)
- endif()
+  get_target_property(STORY_NATIVE_PRISTINE_SOURCES ${STORY_NATIVE_PRISTINE_TARGET} SOURCES)
+  if(STORY_NATIVE_PRISTINE_SOURCES MATCHES "story_native_wait_active_save_gate\\.cpp")
+    target_sources(${STORY_NATIVE_PRISTINE_TARGET} PRIVATE runtime/src/mods/story_native_wait_session_pristine.cpp runtime/src/mods/story_native_wait_pristine_snapshot.cpp)
+  endif()
 endforeach()
 
 # Optional genuine Stage receipt composed with authentic pristine Session data.
@@ -3383,10 +3577,10 @@ target_link_libraries(story_native_wait_pristine_snapshot_test PRIVATE Threads::
 add_test(NAME story_native_wait_pristine_snapshot_contract COMMAND story_native_wait_pristine_snapshot_test)
 get_property(STORY_NATIVE_SNAPSHOT_ROOT_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(STORY_NATIVE_SNAPSHOT_ROOT_TARGET IN LISTS STORY_NATIVE_SNAPSHOT_ROOT_TARGETS)
- get_target_property(STORY_NATIVE_SNAPSHOT_ROOT_SOURCES ${STORY_NATIVE_SNAPSHOT_ROOT_TARGET} SOURCES)
- if(STORY_NATIVE_SNAPSHOT_ROOT_SOURCES MATCHES "story_native_wait_session_pristine\\.cpp")
-  target_sources(${STORY_NATIVE_SNAPSHOT_ROOT_TARGET} PRIVATE runtime/src/mods/story_native_wait_snapshot_roots.cpp)
- endif()
+  get_target_property(STORY_NATIVE_SNAPSHOT_ROOT_SOURCES ${STORY_NATIVE_SNAPSHOT_ROOT_TARGET} SOURCES)
+  if(STORY_NATIVE_SNAPSHOT_ROOT_SOURCES MATCHES "story_native_wait_session_pristine\\.cpp")
+    target_sources(${STORY_NATIVE_SNAPSHOT_ROOT_TARGET} PRIVATE runtime/src/mods/story_native_wait_snapshot_roots.cpp)
+  endif()
 endforeach()
 
 # Genuine saved-A/current-B transfer across distinct native Session arenas.
@@ -3422,19 +3616,19 @@ add_test(NAME story_native_wait_pristine_rearmed_contract COMMAND story_native_w
 # Snapshot consumers use the bounded native actor census and immutable host placement.
 get_property(STORY_NATIVE_ACTOR_ROOT_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(STORY_NATIVE_ACTOR_ROOT_TARGET IN LISTS STORY_NATIVE_ACTOR_ROOT_TARGETS)
- get_target_property(STORY_NATIVE_ACTOR_ROOT_SOURCES ${STORY_NATIVE_ACTOR_ROOT_TARGET} SOURCES)
- if(STORY_NATIVE_ACTOR_ROOT_SOURCES MATCHES "story_native_wait_session_pristine\\.cpp" AND NOT STORY_NATIVE_ACTOR_ROOT_SOURCES MATCHES "story_native_wait_session_idle\\.cpp")
-  target_sources(${STORY_NATIVE_ACTOR_ROOT_TARGET} PRIVATE runtime/src/mods/story_native_wait_session_idle.cpp)
- endif()
- if(STORY_NATIVE_ACTOR_ROOT_SOURCES MATCHES "story_native_wait_session_(idle|pristine)\\.cpp")
-  if(NOT STORY_NATIVE_ACTOR_ROOT_SOURCES MATCHES "story_native_wait_snapshot_roots\\.cpp")
-   target_sources(${STORY_NATIVE_ACTOR_ROOT_TARGET} PRIVATE runtime/src/mods/story_native_wait_snapshot_roots.cpp)
+  get_target_property(STORY_NATIVE_ACTOR_ROOT_SOURCES ${STORY_NATIVE_ACTOR_ROOT_TARGET} SOURCES)
+  if(STORY_NATIVE_ACTOR_ROOT_SOURCES MATCHES "story_native_wait_session_pristine\\.cpp" AND NOT STORY_NATIVE_ACTOR_ROOT_SOURCES MATCHES "story_native_wait_session_idle\\.cpp")
+    target_sources(${STORY_NATIVE_ACTOR_ROOT_TARGET} PRIVATE runtime/src/mods/story_native_wait_session_idle.cpp)
   endif()
-  target_sources(${STORY_NATIVE_ACTOR_ROOT_TARGET} PRIVATE runtime/src/mods/story_native_wait_snapshot_actor_roots.cpp)
-  if(NOT STORY_NATIVE_ACTOR_ROOT_SOURCES MATCHES "story_native_manager_cancel_dispatch_guard\\.cpp")
-   target_sources(${STORY_NATIVE_ACTOR_ROOT_TARGET} PRIVATE runtime/src/mods/story_native_manager_cancel_dispatch_guard.cpp)
+  if(STORY_NATIVE_ACTOR_ROOT_SOURCES MATCHES "story_native_wait_session_(idle|pristine)\\.cpp")
+    if(NOT STORY_NATIVE_ACTOR_ROOT_SOURCES MATCHES "story_native_wait_snapshot_roots\\.cpp")
+      target_sources(${STORY_NATIVE_ACTOR_ROOT_TARGET} PRIVATE runtime/src/mods/story_native_wait_snapshot_roots.cpp)
+    endif()
+    target_sources(${STORY_NATIVE_ACTOR_ROOT_TARGET} PRIVATE runtime/src/mods/story_native_wait_snapshot_actor_roots.cpp)
+    if(NOT STORY_NATIVE_ACTOR_ROOT_SOURCES MATCHES "story_native_manager_cancel_dispatch_guard\\.cpp")
+      target_sources(${STORY_NATIVE_ACTOR_ROOT_TARGET} PRIVATE runtime/src/mods/story_native_manager_cancel_dispatch_guard.cpp)
+    endif()
   endif()
- endif()
 endforeach()
 add_executable(story_native_wait_snapshot_actor_roots_test runtime/tools/story_native_wait_snapshot_actor_roots_test.cpp runtime/src/mods/story_native_wait_snapshot_actor_roots.cpp runtime/src/mods/story_native_manager_cancel_dispatch_guard.cpp runtime/src/mods/story_native_event_arena.cpp runtime/src/mods/story_native_wait_run_footprint.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(story_native_wait_snapshot_actor_roots_test PRIVATE runtime/src runtime/include)
@@ -3456,10 +3650,10 @@ add_test(NAME story_native_wait_empty_front_restore_contract COMMAND story_nativ
 # Private bootstrap compatibility checks remain data-only and use no Scene host checkpoint.
 get_property(STORY_NATIVE_INITIAL_IMPORT_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(STORY_NATIVE_INITIAL_IMPORT_TARGET IN LISTS STORY_NATIVE_INITIAL_IMPORT_TARGETS)
- get_target_property(STORY_NATIVE_INITIAL_IMPORT_SOURCES ${STORY_NATIVE_INITIAL_IMPORT_TARGET} SOURCES)
- if(STORY_NATIVE_INITIAL_IMPORT_SOURCES MATCHES "story_native_wait_active_save_gate\\.cpp")
-  target_sources(${STORY_NATIVE_INITIAL_IMPORT_TARGET} PRIVATE runtime/src/mods/story_native_wait_session_initial_import.cpp)
- endif()
+  get_target_property(STORY_NATIVE_INITIAL_IMPORT_SOURCES ${STORY_NATIVE_INITIAL_IMPORT_TARGET} SOURCES)
+  if(STORY_NATIVE_INITIAL_IMPORT_SOURCES MATCHES "story_native_wait_active_save_gate\\.cpp")
+    target_sources(${STORY_NATIVE_INITIAL_IMPORT_TARGET} PRIVATE runtime/src/mods/story_native_wait_session_initial_import.cpp)
+  endif()
 endforeach()
 
 # Fresh-process clean bootstrap import through actual shared Stage restoration.
@@ -3549,13 +3743,13 @@ add_test(NAME story_world_placement COMMAND story_world_placement_test)
 add_test(NAME story_world_static_contract COMMAND mod_actor_runtime_test --world-static)
 add_test(NAME story_world_ground_placement COMMAND mod_actor_runtime_test --world-ground)
 
- target_sources(mod_actor_runtime_test PRIVATE runtime/src/mods/story_world_motion.cpp)
- target_sources(story_actors_runtime_test PRIVATE runtime/src/mods/story_world_motion.cpp)
- add_executable(story_world_motion_test runtime/tools/story_world_motion_test.cpp runtime/src/mods/story_world_motion.cpp)
- target_include_directories(story_world_motion_test PRIVATE runtime/src)
- target_compile_options(story_world_motion_test PRIVATE -UNDEBUG)
- add_test(NAME story_world_motion COMMAND story_world_motion_test)
- add_test(NAME story_world_floating_contract COMMAND mod_actor_runtime_test --world-floating)
+target_sources(mod_actor_runtime_test PRIVATE runtime/src/mods/story_world_motion.cpp)
+target_sources(story_actors_runtime_test PRIVATE runtime/src/mods/story_world_motion.cpp)
+add_executable(story_world_motion_test runtime/tools/story_world_motion_test.cpp runtime/src/mods/story_world_motion.cpp)
+target_include_directories(story_world_motion_test PRIVATE runtime/src)
+target_compile_options(story_world_motion_test PRIVATE -UNDEBUG)
+add_test(NAME story_world_motion COMMAND story_world_motion_test)
+add_test(NAME story_world_floating_contract COMMAND mod_actor_runtime_test --world-floating)
 
 # Native grapple targeting with snapshot-owned proxy identities.
 target_sources(mod_actor_runtime_test PRIVATE runtime/src/mods/story_world_grapple.cpp)
@@ -3591,6 +3785,7 @@ add_test(NAME state_load_result COMMAND state_load_result_test)
 # The guest-mod start-up harness again, for game code translated without --mod-hooks (setup with code mods
 # off): the hook-flag table stays null and an --editor start must still come up (last: after every source
 # the targets above add to guest_hooks_test).
+target_sources(guest_hooks_test PRIVATE runtime/src/mods/map_hud.cpp)
 get_target_property(GUEST_HOOKS_TEST_SOURCES guest_hooks_test SOURCES)
 add_executable(guest_mods_no_hooks_test ${GUEST_HOOKS_TEST_SOURCES})
 target_compile_definitions(guest_mods_no_hooks_test PRIVATE GUEST_HOOKS_TEST_NO_HOOKS=1)
@@ -3631,8 +3826,52 @@ if(Python3_Interpreter_FOUND AND NOT ANDROID)
   target_include_directories(code_mods_io_test PRIVATE runtime/src)
   target_compile_options(code_mods_io_test PRIVATE -UNDEBUG)
   add_test(NAME code_mods_atomic_io COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_SOURCE_DIR}/tools/installer/test_code_mods_io.py $<TARGET_FILE:code_mods_io_test>)
+      ${CMAKE_SOURCE_DIR}/tools/installer/test_code_mods_io.py $<TARGET_FILE:code_mods_io_test>)
   set_tests_properties(code_mods_atomic_io PROPERTIES TIMEOUT 60)
   add_test(NAME setup_atomic_replace COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_SOURCE_DIR}/tools/installer/test_setup.py AtomicReplace)
+      ${CMAKE_SOURCE_DIR}/tools/installer/test_setup.py AtomicReplace)
 endif()
+
+add_executable(map_hud_test runtime/tools/map_hud_test.cpp)
+target_include_directories(map_hud_test PRIVATE runtime/src)
+target_compile_options(map_hud_test PRIVATE -UNDEBUG)
+add_test(NAME map_hud COMMAND map_hud_test)
+
+add_executable(map_hud_native_test runtime/tools/map_hud_native_test.cpp runtime/src/mods/map_hud.cpp runtime/src/guest_addr_identity.c)
+target_include_directories(map_hud_native_test PRIVATE runtime/include runtime/src)
+target_compile_options(map_hud_native_test PRIVATE -UNDEBUG)
+add_test(NAME map_hud_native COMMAND map_hud_native_test)
+
+add_executable(gamepad_backdrop_options_test runtime/tools/gamepad_backdrop_options_test.cpp)
+target_include_directories(gamepad_backdrop_options_test PRIVATE runtime/src runtime/include)
+target_compile_options(gamepad_backdrop_options_test PRIVATE -UNDEBUG)
+add_test(NAME gamepad_backdrop_options COMMAND gamepad_backdrop_options_test)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME vulkan_gamepad_backdrop_policy
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/vulkan_gamepad_backdrop_test.py")
+endif()
+add_executable(mod_build_constraint_test runtime/tools/mod_build_constraint_test.cpp)
+target_include_directories(mod_build_constraint_test PRIVATE runtime/src runtime/include)
+target_compile_options(mod_build_constraint_test PRIVATE -UNDEBUG)
+add_test(NAME mod_build_constraint COMMAND mod_build_constraint_test)
+# Declarative guest save ownership: native filesystem/cloud and state guards.
+add_executable(save_profile_test runtime/tools/save_profile_test.cpp)
+target_include_directories(save_profile_test PRIVATE runtime/src runtime/include)
+target_compile_options(save_profile_test PRIVATE -UNDEBUG)
+target_link_libraries(save_profile_test PRIVATE Threads::Threads)
+add_test(NAME save_profile COMMAND save_profile_test)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME save_namespace_startup_order COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_SOURCE_DIR}/runtime/tools/test_save_namespace_startup.py)
+endif()
+
+foreach(mode success malformed conflict disabled untrusted code-off unsupported native-failure compiler-failure graphics-failure changed ordinary-conflict session)
+  add_test(NAME save_profile_startup_${mode} COMMAND mod_package_test --save-profile-startup ${mode} $<TARGET_FILE:mod_fixture>)
+endforeach()
+
+
+foreach(mode format damaged shape size)
+  add_test(NAME mod_profile_read_failure_${mode} COMMAND mod_package_test --profile-read-failure ${mode})
+endforeach()
+
+add_test(NAME mod_game_build_constraint COMMAND mod_package_test --game-build-constraint)

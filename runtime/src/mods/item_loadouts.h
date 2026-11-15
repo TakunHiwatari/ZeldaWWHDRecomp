@@ -50,6 +50,24 @@ inline constexpr uint8_t kRecordSetNotebook = story_mail::kRecordItemSetNotebook
 inline constexpr uint16_t kKeySlot = 0x000, kKeyItem = 0x010, kKeyActive = 0x100;
 inline constexpr uint8_t kLowButtons = (1u << kButtons) - 1;  // bits of X, Y, R in records 13 / 15
 
+// 0.5.0-5/6 kept the records as kind 27, which upstream v0.5.1 gave to long names (story_mail_book.h):
+// moves ours (their key kKeyActive holds 1 or 2; a long name's length there is always 9..16) to
+// kRecordSet. True when anything moved.
+inline bool migrate(story_mail::Book& b) {
+    constexpr uint8_t kOld = story_mail::kRecordItemSetOld;
+    if (!b.usable() || !b.has(kOld, kKeyActive)) return false;
+    const uint8_t active = b.get(kOld, kKeyActive);
+    if (active != 1 && active != 2) return false;  // a long name
+    for (uint16_t key : {uint16_t(kKeySlot + 0), uint16_t(kKeySlot + 1), uint16_t(kKeySlot + 2), uint16_t(kKeyItem + 0),
+                         uint16_t(kKeyItem + 1), uint16_t(kKeyItem + 2), kKeyActive}) {
+        if (!b.has(kOld, key)) continue;
+        const uint8_t v = b.get(kOld, key);
+        b.erase(kOld, key);  // (first: the old record's place takes the new one, so a full book still works)
+        if (!b.has(kRecordSet, key)) b.set(kRecordSet, key, v);
+    }
+    return true;
+}
+
 // ---- when the button may switch ----
 enum class Gate { kIgnore, kRefuse, kSwitch };
 // an item in use: an aim or a first-person item (the ring's rules), the boomerang in flight, the

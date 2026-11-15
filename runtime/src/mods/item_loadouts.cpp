@@ -182,6 +182,10 @@ void item_loadouts_service(Cpu* c) {
     std::lock_guard<std::mutex> lk(g_mu);
     const uint32_t base = save_base();
     const Where w = where(base);
+    if (w.bytes) {  // saves from 0.5.0-5/6 (item_loadouts::migrate)
+        story_mail::Book book(w.bytes, w.records);
+        if (migrate(book)) LOG("[sets] the item set's records moved to their new kind (saves from 0.5.0-5/6)");
+    }
     const Want want = g_want;
     g_want = Want::kNone;
     if (want == Want::kRefuse) {
