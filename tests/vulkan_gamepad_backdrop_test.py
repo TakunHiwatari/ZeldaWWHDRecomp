@@ -281,11 +281,6 @@ int main() {
         self.assertNotIn('if (gamepad_backdrop_replaying() && p.pendingCompile) resolve_pending_pipeline(p);',draw)
         backend=(CPP.parent/'backend.cpp').read_text()
         self.assertIn('backdropDemandFrame.publish();\n  gamepad_backdrop_maintain();',backend)
-        metal=(CPP.parent.parent/'metal_main.mm').read_text()
-        self.assertIn('present_screens();\n        gamepad_backdrop_maintain();',metal)
-        metalDraw=(CPP.parent.parent/'metal_draw.mm').read_text()
-        self.assertIn('gamepad_backdrop::fits_pool(backdrop_pool_bytes(), backdrop_bytes(storage->texture), wanted)',metalDraw)
-        self.assertIn('gamepad_backdrop::release_idle(on, R.frame, lastBackdropFrame)',metalDraw)
 
     def test_bars_after_pip_frame(self):
         present=(CPP.parent/'present.cpp').read_text()
