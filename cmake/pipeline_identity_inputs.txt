@@ -77,6 +77,7 @@ runtime/src/platform/memory_trim.h
 runtime/src/platform/perf_hint.h
 runtime/src/platform/present_observer.h
 runtime/src/platform/process_peak_rss.h
+runtime/src/platform/redotos.h
 runtime/src/platform/touch_options.h
 runtime/src/platform/touch_style.h
 runtime/src/platform/wayland_startup.h
