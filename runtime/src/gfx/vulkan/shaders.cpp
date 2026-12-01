@@ -39,9 +39,12 @@
 #include "ppc.h"
 #include "util/helpers/StringBuf.h"
 #include <memory>
+#include <regex>
+#include "../draw_batch.h"
 #include <filesystem>
 #include <glslang/build_info.h>
 #include "platform/host.h"
+#include "gfx/vulkan/draw_thread_locks.h"
 #include <array>
 #include <algorithm>
 #include <chrono>
@@ -290,6 +293,28 @@ struct ProgramUse {
 };
 std::unordered_map<uint64_t, ProgramUse> programUses;  // linkage key -> use
 std::unordered_map<uint64_t, Shader*> variants;         // full key -> shader (may be shared)
+// Direct-mapped front caches of the two lookups every draw makes (keys are hashes, so the low bits
+// index well): a hit skips the unordered_map's bucket division and node chase. The maps' nodes keep
+// their addresses until clear_shader_cache, which clears these too.
+struct UseSlot { uint64_t key; ProgramUse* use; };
+struct VariantSlot { uint64_t key; Shader* shader; };
+std::array<UseSlot, 256> useFront{};
+std::array<VariantSlot, 512> variantFront{};
+ProgramUse& program_use(uint64_t linkage) {
+    auto& slot = useFront[linkage & (useFront.size() - 1)];
+    if (slot.use && slot.key == linkage) return *slot.use;
+    ProgramUse& use = programUses[linkage];
+    slot = {linkage, &use};
+    return use;
+}
+Shader* find_variant(uint64_t key) {
+    auto& slot = variantFront[key & (variantFront.size() - 1)];
+    if (slot.shader && slot.key == key) return slot.shader;
+    auto it = variants.find(key);
+    if (it == variants.end()) return nullptr;
+    slot = {key, it->second};
+    return it->second;
+}
 std::unordered_multimap<uint64_t, Shader*> shadersByOutput;
 std::unordered_multimap<uint64_t, Shader*> shadersByModule;  // SPIR-V + resource mapping
 // A pixel shader translated for the draw's vertex shader: the semantic ids that vertex shader
@@ -523,6 +548,8 @@ uint32_t key_verify_rate() {
 bool retain_shader_source() {
     static const bool retain = [] {
         const char* value = getenv("WWHD_VK_SHADER_SOURCE_VERIFY");
+        // same-state draw runs (gx2/draw_runs.h, batch_draw.h): the batched variants are rewritten from it
+        if (draw_batch::switch_on("WWHD_VK_BATCH_RUNS")) return true;
         return (value && !strcmp(value, "1")) || key_verify_rate() != 0;
     }();
     return retain;
@@ -917,6 +944,7 @@ DescriptorRankPlan make_descriptor_rank_plan(const LatteDecompilerShaderResource
 }
 
 LatteFetchShader* get_fetch_shader(const uint32_t* regs, uint64_t* keyOut, uint64_t frame) {
+  gfxvk::draw_locks::Guard locked(gfxvk::draw_locks::kShaders);  // (draw threads: a shared cache)
     ++stats.fetchLookups;
     if (keyOut) *keyOut = 0;
     static const bool memo = [] {
@@ -1029,6 +1057,7 @@ namespace { thread_local uint64_t lastVariantKey = 0; }
 uint64_t last_translated_variant_key() { return lastVariantKey; }
 Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, uint64_t fsKey,
                   uint64_t frame, uint64_t stateGeneration, const Shader* linkedVs, bool clipAllowed) {
+  gfxvk::draw_locks::Guard locked(gfxvk::draw_locks::kShaders);  // (draw threads: a shared cache)
     lastVariantKey = 0;
     const bool clip = clipAllowed && clip_emulation_wanted_regs(regs);
     poll_shader_binaries(frame);
@@ -1072,14 +1101,14 @@ Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, ui
     // Level 2: the units and exports this program uses; for a pixel shader, the inputs its
     // vertex shader does not feed.
     const PsLink link = vertex ? PsLink{} : ps_link(regs, linkedVs);
-    auto& use = programUses[linkage];
+    auto& use = program_use(linkage);
     if (use.failed) return remember(use.failed);
     if (use.known) {
         const uint64_t key = lastVariantKey = variant_hash(regs, vertex, use, linkage, link);
-        if (auto it = variants.find(key); it != variants.end()) {
+        if (Shader* found = find_variant(key)) {
             ++stats.variantHits;
-            verify_key(regs, vertex, fetch, fsKey, address, size, base, key, *it->second, link, clip);
-            return remember(it->second);
+            verify_key(regs, vertex, fetch, fsKey, address, size, base, key, *found, link, clip);
+            return remember(found);
         }
     }
     auto started = std::chrono::steady_clock::now();
@@ -1118,6 +1147,15 @@ Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, ui
             char path[64];
             std::snprintf(path, sizeof path, "ps_%s_%d.glsl", want, n++);
             if (FILE* f = fopen(path, "w")) { fputs(shader->glsl.c_str(), f); fclose(f); }
+        }
+    }
+    // (TEST ONLY, WWHD_TEST_PS_LOD0=1: every pixel program's biased texture reads at explicit level 0, so pictures
+    // can be compared without the GPU's automatic level choice: checks of batched draws)
+    if (!vertex) [[unlikely]] {
+        static const bool lod0 = [] { const char* e = getenv("WWHD_TEST_PS_LOD0"); return e && *e == '1'; }();
+        if (lod0) {
+            static const std::regex read(R"(\btexture\((\w+), (vec[234]\((?:[^()]|\([^()]*\))*\)),\s*uf_tex\d+LodBias\))");
+            shader->glsl = std::regex_replace(shader->glsl, read, "textureLod($1, $2, 0.0)");
         }
     }
     // Final GLSL identity: aliasing, the SPIR-V cache and pending compiles use
@@ -1458,6 +1496,8 @@ void clear_shader_cache() {
     shaders.clear();
     variants.clear();
     programUses.clear();
+    useFront = {};
+    variantFront = {};
     shadersByOutput.clear();
     shadersByModule.clear();
     verifiedKeys.clear();
@@ -1470,5 +1510,10 @@ bool translate_stages(const uint32_t* regs, LatteFetchShader* fetch, uint64_t fs
     return clip_emulation::translate_stages<Shader>([&](bool vertex, bool clipAllowed, Shader* linkedVs) {
         return translate(regs, vertex, fetch, fsKey, frame, stateGeneration, linkedVs, clipAllowed);
     }, vs, ps);
+}
+uint64_t vertex_program_hash(const uint32_t* regs, uint64_t frame) {
+    const uint32_t address = regs[mmSQ_PGM_START_VS] << 8, size = regs[mmSQ_PGM_START_VS + 1] << 3;
+    if (!address || !size || size > 0x100000 || uint64_t(address) + size > 0x100000000ull) return 0;
+    return program_hash(address, size, frame);
 }
 } // namespace gfxvk::vk

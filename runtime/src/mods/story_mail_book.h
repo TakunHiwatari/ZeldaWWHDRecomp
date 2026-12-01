@@ -64,7 +64,10 @@ inline constexpr uint8_t kRecordLongName = 27;
 // 0.5.0-6 wrote the item set as kind 27, which upstream then gave to long names: item_loadouts::migrate
 // moves such records (key 0x100 holding 1 or 2, never a long name's length 9..16) here.
 inline constexpr uint8_t kRecordItemSet = 224, kRecordItemSetModItem = 225, kRecordItemSetNotebook = 226;
-inline constexpr uint8_t kRecordItemSetOld = 27;  // (0.5.0-5/6, see above)
+inline constexpr uint8_t kRecordItemSetOld = 27, kRecordItemSetModItemOld = 28, kRecordItemSetNotebookOld = 29;  // (0.5.0-5/6, see above; 28 is now Link's appearance)
+// Link's appearance for the save file (link_appearance.h): key i the record's byte i (link_appearance::encode), key
+// 0x100 its length
+inline constexpr uint8_t kRecordAppearance = 28;
 
 inline constexpr uint16_t kItemNotebook = 1;  // the story notebook
 

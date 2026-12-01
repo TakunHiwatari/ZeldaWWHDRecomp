@@ -38,7 +38,7 @@ namespace hud = guestmods::hud;
 constexpr const char* kOwner = "item-sets";
 
 const uint32_t kSaveInfoPtr = GD(0x101F84DC);          // *this: the save base (dSv_info_c); + 0x20 dSv_player_c
-const uint32_t kPlaySelect = GD(0x1046F0B0) + 0x5BBB;  // play mSelectItem (play_context.h kSelectItem)
+const uint32_t kPlaySelect = GD(0x1046F0B0) + GI(0x5BBB);  // play mSelectItem (play_context.h kSelectItem)
 const uint32_t kSeStartSystem = GC(0x025E1988);        // mDoAud_seStartSystem(id): a sound without a place
 constexpr uint32_t kSoundSwitch = 0x0817;              // JA_SE_ITM_MENU_SET: the item screen putting an item on a button
 constexpr uint32_t kSoundRefuse = 0x0883;              // JA_SE_ITEM_TARGET_OUT: the game's refusal

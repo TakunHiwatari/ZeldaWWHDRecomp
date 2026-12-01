@@ -78,11 +78,12 @@ def source_files(root, test_fixtures=False):
                     # the in-app randomizer (randomized games made in setup) and its compatibility profile
                     root / "tools/installer/randomizer_seeds.py", root / "tools/installer/object_cache.py",
                     root / "tools/rando/places.py", root / "tools/recomp/randomizer-usa.json",
-                    root / "tools/recomp/randomizer-eu.json"]
-    # Newer desktop installers import this production sibling at start-up (setup.py:
-    # "import code_mods"). Older branches do not have it; support both without changing
-    # installer behavior.
-    for sibling in ("code_mods.py",):
+                    root / "tools/recomp/randomizer-eu.json",
+                    root / "tools/recomp/randomizer-jp.json"]
+    # Newer desktop installers import these production siblings at start-up (setup.py:
+    # "import code_mods", "import build_cache", "import release_update"). Older branches do not have them;
+    # support both without changing installer behavior.
+    for sibling in ("code_mods.py", "build_cache.py", "release_update.py"):
         path = root / "tools/installer" / sibling
         if path.is_file():
             source_paths.append(path)

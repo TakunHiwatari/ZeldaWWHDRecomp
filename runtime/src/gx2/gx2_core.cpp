@@ -3,6 +3,7 @@
 #include "platform/r5_slow_render.h"
 #include "gfx/display_modes.h"
 #include "../game_clock.h"
+#include "../no_destroy.h"
 #include "vsync_pacing.h"
 #include "../mods/fast_forward.h"
 #include "../mods/mod_actor_shadow_proof.h"
@@ -39,7 +40,15 @@
 #include "gfx/vulkan/background_checkpoint.h"
 #endif
 #include "runtime.h"
+#include "hot_wait.h"
 #include "savestate.h"
+#include "draw_run_census.h"
+#include "gfx/draw_batch.h"
+namespace draw_batch {  // (gfx/draw_batch.h: defined here, once; draw_runs.h)
+thread_local const Batch* t_current = nullptr;
+thread_local bool t_consumed = false;
+CanHold g_canHold = nullptr;
+}  // namespace draw_batch
 #include "state_metadata_validation.h"
 #include "guest_addr.h"
 #include "../aspect.h"
@@ -49,6 +58,14 @@
 #include "platform/thread_sampler.h"
 #include "render_prof.h"
 #include "gfx/drc_lite.h"
+#ifdef WWHD_VK_SMOOTH
+#include "../gfx/vulkan/frame_breakdown.h"
+#include "../gfx/vulkan/smooth_defaults.h"
+#endif
+#include "native_coverage.h"
+#include "register_forward.h"
+#include "../latency_test.h"
+#include "due_ticks.h"  // the held-frame due check without a clock call (WWHD_PRESENT_DUE_TICKS)
 
 using namespace Latte;
 
@@ -111,8 +128,11 @@ static bool g_key_dirty = false;      // WWHD_VK_SHADER_KEY_DIRTY=1
 static bool g_collect_stats = false;  // WWHD_VK_STATS (Vulkan)
 static bool g_classify = false;       // render-thread profiler on (rprof::enabled(); updated at each swap)
 
+static void forward_check_start();
 static void build_reg_tables() {
-    g_reg_classes.build(shader_address_memo(), [](uint32 r) { return rprof::fast_class_reg(r); });
+    // the draw classifier's buffer/constant class also takes the dynamic words (prof_fast_or_dynamic)
+    g_reg_classes.build(shader_address_memo(),
+                        [](uint32 r) { return prof_fast_or_dynamic(rprof::fast_class_reg(r), r); });
     g_classify = rprof::enabled();
 #ifdef WWHD_HAS_VULKAN
     {
@@ -127,6 +147,7 @@ static void build_reg_tables() {
 #endif
     g_key_bits.build(shader_key_mask());
     g_reg_tables_ready = true;
+    forward_check_start();
 }
 static inline void ensure_reg_tables() {
     if (__builtin_expect(!g_reg_tables_ready, 0)) build_reg_tables();
@@ -187,8 +208,45 @@ static void apply_small_regs(uint32 first, const uint32* v, uint32 n) {
 }
 #endif
 
+// WWHD_GX2_FORWARD_CHECK=1 (register_forward.h): the check sink, set at the first register command
+static void forward_check_start() {
+    static const bool on = [] { const char* e = getenv("WWHD_GX2_FORWARD_CHECK"); return e && !strcmp(e, "1"); }();
+    if (!on || forward::g_check) return;
+    static forward::CheckSink sink;
+    sink.copy.assign(g_regs, g_regs + kNumRegs);
+    forward::g_check = &sink;
+    forward::set_sink(&sink);
+    LOG("[gx2 forward check] on");
+}
+static void forward_check_draw() {
+    auto& c = *forward::g_check;
+    ++c.draws;
+    if (!memcmp(c.copy.data(), g_regs, sizeof g_regs)) {
+        if (c.draws % 100000 == 0) LOG("[gx2 forward check] %llu draws, %llu with differences", (unsigned long long)c.draws, (unsigned long long)c.mismatchDraws);
+        return;
+    }
+    if (c.mismatchDraws++ < 16)
+        for (uint32 i = 0, said = 0; i < kNumRegs && said < 8; ++i)
+            if (c.copy[i] != g_regs[i]) {
+                LOG("[gx2 forward check] draw %llu: register %04X forwarded %08X, file %08X", (unsigned long long)c.draws, i, c.copy[i], g_regs[i]);
+                ++said;
+            }
+    c.copy.assign(g_regs, g_regs + kNumRegs);  // (each difference once)
+}
+// the draw's own write (the Vulkan draw() sets the primitive type in the file it is given): a draw thread makes it in
+// its copy itself, so the check copy takes it as the draw left it
+static void forward_check_drawn() {
+    const uint32 r = uint32(REGADDR::VGT_PRIMITIVE_TYPE);
+    forward::g_check->copy[r] = g_regs[r];
+}
+static void apply_regs_now(uint32 first, const uint32* v, uint32 n);
+// every register command's write; a draw thread's copy gets it too while one runs (register_forward.h)
 static void apply_regs(uint32 first, const uint32* v, uint32 n) {
     if (first >= kNumRegs || n > kNumRegs - first) return;
+    apply_regs_now(first, v, n);
+    forward::note(first, &g_regs[first], n);
+}
+static void apply_regs_now(uint32 first, const uint32* v, uint32 n) {
     ensure_reg_tables();
     g_register_blocks.touch(first, n);
     // ALU constants (uniform registers, most of the register traffic): continued state (one dirty
@@ -309,6 +367,11 @@ static void record_overflow(Recording* rec, uint32 bytes) {
 }
 
 static void execute_one(Op op, const uint32* p, uint32 n);
+// draw runs (draw_runs.h; WWHD_VK_BATCH_RUNS, WWHD_VK_INDEX_RUNS; on by default in the normal build, =0 turns one off)
+#include "draw_runs.h"
+bool draw_runs::hold_allowed() {
+    return true;
+}
 
 // ---------------------------------------------------------------- submitted uniform blocks
 // (submitted_uniforms.h) WWHD_GX2_SUBMITTED_UNIFORMS=0 turns it off: draws in display lists then read
@@ -384,9 +447,16 @@ static void set_active_snapshot(submitted::Snapshot* s) {  // render thread
 // Like the real GPU, command execution runs asynchronously to the game: GX2 calls append to a
 // queue that a render thread turns into Metal work. WWHD_NO_RENDER_THREAD=1 executes inline.
 static const bool g_render_thread = getenv("WWHD_NO_RENDER_THREAD") == nullptr;
-static std::mutex g_q_mutex;
-static std::condition_variable g_q_cv, g_q_done_cv;
-static std::vector<uint32> g_q_pending, g_q_work;
+// never destroyed (no_destroy.h): the detached render thread waits on g_q_cv (with no timeout while idle) and uses the
+// queue until the process ends, also when it leaves through std::exit (the game's exit(), its main thread returning)
+static NoDestroy<std::mutex> g_q_mutex_store;
+static std::mutex& g_q_mutex = g_q_mutex_store.value;
+static NoDestroy<std::condition_variable> g_q_cv_store, g_q_done_cv_store;
+static std::condition_variable& g_q_cv = g_q_cv_store.value;
+static std::condition_variable& g_q_done_cv = g_q_done_cv_store.value;
+static NoDestroy<std::vector<uint32>> g_q_pending_store, g_q_work_store;
+static std::vector<uint32>& g_q_pending = g_q_pending_store.value;
+static std::vector<uint32>& g_q_work = g_q_work_store.value;
 static bool g_q_waiting = false;
 static uint64_t g_fence_issued = 0, g_fence_done = 0;
 
@@ -406,6 +476,9 @@ static void render_thread_main() {
             std::unique_lock<std::mutex> lk(g_q_mutex);
             g_q_waiting = true;
             if (g_q_pending.empty()) {
+#ifdef WWHD_VK_SMOOTH
+                const gfxvk::frame_breakdown::Scope idlePart(gfxvk::frame_breakdown::Idle);  // (gfx/vulkan/frame_breakdown.h)
+#endif
                 const uint64_t idle = rprof::enabled() ? rprof::now_ns() : 0;
                 // even frame delivery: a held frame is presented at its time while no commands come
                 // (a timed wait wakes up to a millisecond late: it ends 0.3 ms early, the rest yields)
@@ -447,7 +520,9 @@ static void render_thread_main() {
         }
         {
             std::lock_guard<std::recursive_mutex> lk(g_exec_mutex);
-            render::with_autorelease_pool([] { execute(g_q_work.data(), (uint32)g_q_work.size()); });
+            render::with_autorelease_pool([] {
+                execute(g_q_work.data(), (uint32)g_q_work.size());
+            });
         }
         g_q_work.clear();
     }
@@ -507,6 +582,13 @@ static void render_sync(int site = kSyncShutdown) {
         ~Done() {
             const auto waited = std::chrono::steady_clock::now() - t;
             sync_stat(site, waited);
+#ifdef WWHD_VK_SMOOTH
+            if (gfxvk::frame_breakdown::enabled()) {  // (gfx/vulkan/frame_breakdown.h)
+                const auto end = std::chrono::steady_clock::now();
+                gfxvk::frame_breakdown::game_wait(site, int64_t(std::chrono::duration_cast<std::chrono::nanoseconds>((end - waited).time_since_epoch()).count()),
+                                                  int64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(end.time_since_epoch()).count()));
+            }
+#endif
             if (rprof::enabled())
                 rprof::add_sync(site == kSyncDrawDone ? rprof::kSyncDrawDone : site == kSyncCopySurface ? rprof::kSyncCopySurface
                                 : site == kSyncFlip || site == kSyncVsyncFlip ? rprof::kSyncFlip : rprof::kSyncOther,
@@ -709,7 +791,7 @@ static void set_context(uint32 ctx) {
     ensure_reg_tables();
     if (g_register_blocks.restore(g_regs, g_shadow, [](uint32 reg, uint32 old, uint32 value) {
         return !(g_reg_class[reg] & kRcShaderIrrelevant) && g_key_bits.changed(reg, old, value);
-    })) ++g_shader_state_gen;
+    }, forward::note)) ++g_shader_state_gen;
     note_full_state_change();
     rprof::g_reg_dirty |= 2;  // draw classifier: a context load counts as a full state change
 }
@@ -741,6 +823,13 @@ static void execute_op(Op op, const uint32* p, uint32 n);
 // calls are not timed themselves: their ops are
 static void execute_one(Op op, const uint32* p, uint32 n) {
     rprof::Op kind;
+    if (draw_runs::any_on() && draw_runs::before_op(op, p, n)) return;  // (draw_runs.h)
+    if (run_census::on()) [[unlikely]] {  // (diagnostics: draw_run_census.h)
+        if (op == OP_SET_REGS) { if (n && p[0] < kNumRegs && n - 1 <= kNumRegs - p[0]) run_census::regs(g_regs, p[0], p + 1, n - 1); }
+        else if (op == OP_DRAW || op == OP_DRAW_INDEXED) run_census::draw(g_regs, op, p, n, op == OP_DRAW_INDEXED);
+        else if (op == OP_SWAP) { run_census::other_op(false); run_census::frame_end(); }
+        else if (op != OP_NOP && op != OP_DEBUG_CONTEXT && op != OP_SUBMITTED_UNIFORMS && op != OP_CALL) run_census::other_op(false);
+    }
     switch (op) {
     case OP_DEBUG_CONTEXT: g_draw_context.store(n ? p[0] : 0, std::memory_order_relaxed); return;
     case OP_SUBMITTED_UNIFORMS:
@@ -770,7 +859,12 @@ static void execute_one(Op op, const uint32* p, uint32 n) {
     // draw, clear and copy, which is fine-grained enough: one takes a few microseconds)
     if (kind != rprof::kOpOther && kind != rprof::kOpRegs) {
         const int64_t due = render::present_due();
-        if (due && steady_ns() >= due) render::service_present();
+        if (due && (due_ticks::enabled() ? due_ticks::reached(due, steady_ns) : steady_ns() >= due)) render::service_present();
+        if (due && due_ticks::enabled() && (due_ticks::g_converted == 1 || due_ticks::g_converted == 1000)) {
+            LOG("[gx2] WWHD_PRESENT_DUE_TICKS=1: held-frame due checks on the CPU counter (%llu held frames)",
+                (unsigned long long)due_ticks::g_converted);
+            ++due_ticks::g_converted;  // (logged once per mark: 1 -> 2, 1000 -> 1001)
+        }
     }
     const uint64_t started = rprof::op_begin(kind);
     execute_op(op, p, n);
@@ -786,6 +880,7 @@ static void execute_one(Op op, const uint32* p, uint32 n) {
 // the frame time of a slower computer, for measuring frame pacing (docs/performance.md).
 // WWHD_TEST_GAME_LOAD_MS=x:y busy-waits x ms at the swap of a logic step's frame and y ms at an
 // in-between frame's (the uneven passes of a phone whose game thread is the bottleneck).
+// WWHD_TEST_RENDER_LOAD_MS=x:y likewise on the render thread (a logic frame's and an in-between frame's swap).
 static void test_frame_load(const char* name, bool hold = false) {
     const char* e = getenv(name);
     const char* colon = e ? strchr(e, ':') : nullptr;
@@ -798,14 +893,20 @@ static void test_frame_load(const char* name, bool hold = false) {
 static void execute_op(Op op, const uint32* p, uint32 n) {
     switch (op) {
     case OP_NOP: break;
-    case OP_SET_REGS: apply_regs(p[0], p + 1, n - 1); break;
+    case OP_SET_REGS:
+        apply_regs(p[0], p + 1, n - 1);
+        break;
     case OP_DRAW:
         if (drc_lite::skip() && drc_target_now()) break;  // (gfx/drc_lite.h: a hold pass's GamePad work)
+        if (forward::g_check) [[unlikely]] forward_check_draw();
         render::draw(g_regs, p[0], p[1], 0, 0, p[2], p[3]);
+        if (forward::g_check) [[unlikely]] forward_check_drawn();
         break;
     case OP_DRAW_INDEXED:
         if (drc_lite::skip() && drc_target_now()) break;
+        if (forward::g_check) [[unlikely]] forward_check_draw();
         render::draw(g_regs, p[0], p[1], p[2], p[3], p[4], p[5]);
+        if (forward::g_check) [[unlikely]] forward_check_drawn();
         break;
     case OP_CLEAR_COLOR: {
         const uint32* q = p + kColorBufferWords;
@@ -865,13 +966,21 @@ static void execute_op(Op op, const uint32* p, uint32 n) {
         break;
     case OP_SWAP: {
         static const bool load = getenv("WWHD_TEST_RENDER_LOAD_MS") != nullptr;
-        if (load) test_frame_load("WWHD_TEST_RENDER_LOAD_MS");
+        if (load) test_frame_load("WWHD_TEST_RENDER_LOAD_MS", n >= 2 && p[1]);  // (x:y: y ms for an in-between frame)
         if (n) render::set_frame_aspect(gx2::bitsf(p[0]));  // aspect ratio from the next frame on (aspect.cpp)
         if (n >= 3 && p[2]) render::request_capture();
         if (n >= 5 && present_observer::enabled())
             present_observer::render_swap(uint64_t(p[3]) | (uint64_t(p[4]) << 32), render::frame_count());
         render::set_present_interval(n >= 6 ? p[5] : 0u, n >= 2 && p[1]);
+        if (latency_test::on()) {  // (test: latency_test.h; OP_SWAPs execute in the game's swap order)
+            static uint64_t swaps = 0;
+            latency_test::render_swap(++swaps, render::frame_count());
+        }
         render::swap();
+        if (latency_test::on()) {
+            static uint64_t swapped = 0;
+            latency_test::render_swapped(++swapped);
+        }
         break;
     }
     case OP_SET_PROJ_REGS: {
@@ -991,7 +1100,7 @@ using namespace gx2;
 static uint64_t g_swap_count = 0, g_flip_count = 0;
 namespace gx2 { uint64_t flips_presented() { return __atomic_load_n(&g_flip_count, __ATOMIC_RELAXED); } }  // live fps in the title
 static uint32 g_swap_interval = 1;  // as set by the game (frame interpolation halves it)
-namespace interp { uint32_t effective_swap_interval(uint32_t game); uint64_t logic_steps(); uint32_t vsync_granule_ticks(); uint64_t step_ticks(uint32_t game); bool paced_step_schedule(); int64_t frame_interval_ns(); }
+namespace interp { uint32_t effective_swap_interval(uint32_t game); uint64_t logic_steps(); uint32_t vsync_granule_ticks(); uint64_t step_ticks(uint32_t game); bool paced_step_schedule(); int64_t frame_interval_ns(); int mode(); }
 static std::mutex g_flip_mutex;
 static const auto g_vsync_epoch = std::chrono::steady_clock::now();
 static constexpr std::chrono::nanoseconds kVsyncPeriod(16683333);  // 59.94 Hz
@@ -1137,11 +1246,16 @@ static void update_flips() {  // g_flip_mutex held
         if ((!uncapped_benchmark() && due > now) || render::frames_completed() < g_pending_flips.front().swap) break;
         uint64_t at = now / vsync_granule() * vsync_granule();
         // Preserve the actual scheduler target BEFORE this flip may move its grid.
-        const auto dueAt = (trace_flips_file() || observeDeadlines) ? tick_time(due) : std::chrono::steady_clock::time_point{};
+#ifdef WWHD_VK_SMOOTH
+        const bool breakdown = gfxvk::frame_breakdown::enabled();  // (gfx/vulkan/frame_breakdown.h)
+#else
+        constexpr bool breakdown = false;
+#endif
+        const auto dueAt = (trace_flips_file() || observeDeadlines || breakdown) ? tick_time(due) : std::chrono::steady_clock::time_point{};
         const int64_t shiftBefore = observeDeadlines ? g_vsync_shift.load(std::memory_order_relaxed) : 0;
         if (!uncapped_benchmark()) {  // on its vsync, or late: then the grid may move (vsync_pacing.h)
             int64_t shift = g_vsync_shift.load(std::memory_order_relaxed);
-            const int64_t t = vsync_clock_now();
+            int64_t t = vsync_clock_now();
             const int64_t dueTime = kVsyncClock.time(due, shift);
             at = vsync_pacing::flip_executed(kVsyncClock, shift, due, t, vsync_granule());
             g_vsync_shift.store(shift, std::memory_order_relaxed);
@@ -1159,6 +1273,14 @@ static void update_flips() {  // g_flip_mutex held
                 std::chrono::duration_cast<std::chrono::nanoseconds>(dueAt.time_since_epoch()).count(),
                 due, shiftBefore, g_vsync_shift.load(std::memory_order_relaxed), uint32_t(vsync_granule()),
                 game_clock::shifted(), uncapped_benchmark());
+#ifdef WWHD_VK_SMOOTH
+        if (breakdown) {
+            const auto ns = [](std::chrono::steady_clock::time_point t) {
+                return int64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count()); };
+            gfxvk::frame_breakdown::flip(g_pending_flips.front().swap, ns(g_pending_flips.front().at), ns(dueAt),
+                                         ns(std::chrono::steady_clock::now()), !g_pending_flips.front().step);
+        }
+#endif
         log_flip_pacing(g_pending_flips.front());
         trace_flip(g_pending_flips.front(), dueAt, due, at);
         g_pending_flips.pop_front();
@@ -1175,6 +1297,58 @@ static bool late_flip_pending() {  // g_flip_mutex held
     const auto& front = g_pending_flips.front();
     return flip_due(front) <= vsync_index() && render::frames_completed() < front.swap;
 }
+// GX2WaitForVsync's sleeps: hot_wait.h (WWHD_VSYNC_HOT_WAIT_US) spins the short ones
+static uint64_t g_hot_waits = 0, g_hot_wait_ns = 0, g_cold_waits = 0;
+// The default follows the frame rate mode, which Settings and the 6 key change while the game runs, so it is chosen
+// per wait (game thread); each change of the applied value is logged with its reason.
+static int64_t vsync_hot_wait_us() {  // 0: off
+    static const char* const env = [] {  // null: not set
+        const char* e = getenv("WWHD_VSYNC_HOT_WAIT_US");
+        return e && *e ? e : nullptr;
+    }();
+    const char* why = env ? "WWHD_VSYNC_HOT_WAIT_US" : nullptr;  // (null: the off default of this device, not logged)
+#ifdef WWHD_VK_SMOOTH
+    const bool thirty = interp::mode() == 0;  // (gfx/vulkan/smooth_defaults.h)
+    const int64_t v = gfxvk::smooth_defaults::vsync_hot_wait_applied_us(env, thirty);
+    if (!env && gfxvk::smooth_defaults::vsync_hot_wait_us(false))
+        why = thirty ? "phone / Steam Deck default off at 30 fps: no pacing gain there, the phone warms faster"
+                     : "phone / Steam Deck default with frame interpolation";
+#else
+    const int64_t v = env ? std::max<int64_t>(0, atoll(env)) : 0;
+#endif
+    static int64_t logged = -1;
+    if (v != logged) {
+        if (why && v)  // (the first value too: which default applied and why)
+            LOG("[gx2] hot vsync waits: GX2WaitForVsync waits up to %lld us spin instead of sleeping (%s)", (long long)v,
+                why);
+        else if (why)
+            LOG("[gx2] hot vsync waits: off (%s)", why);
+        logged = v;
+    }
+    return v;
+}
+// (END: the end of the whole wait, which decides; the late-flip polling parks in 250 us steps towards its deadline)
+static void vsync_park(std::chrono::steady_clock::time_point tp, std::chrono::steady_clock::time_point end,
+                       bool precise = false, void (*before_resume)() = nullptr) {
+    const int64_t hot = vsync_hot_wait_us();
+    if (!hot) return threads::park_sleep_until(tp, precise, before_resume);
+    const auto now = std::chrono::steady_clock::now();
+    if (end - now > std::chrono::microseconds(hot)) {
+        ++g_cold_waits;
+        return threads::park_sleep_until(tp, precise, before_resume);
+    }
+    threads::park_spin_until(tp, before_resume);
+    ++g_hot_waits;
+    if (tp > now) g_hot_wait_ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(tp - now).count());
+    static auto last = now;
+    if (now - last >= std::chrono::seconds(30)) {
+        LOG("[gx2] hot vsync waits: %llu spun (%.1f ms), %llu slept (longer than WWHD_VSYNC_HOT_WAIT_US) in %.0f s",
+            (unsigned long long)g_hot_waits, g_hot_wait_ns / 1e6, (unsigned long long)g_cold_waits,
+            std::chrono::duration<double>(now - last).count());
+        g_hot_waits = g_hot_wait_ns = g_cold_waits = 0;
+        last = now;
+    }
+}
 static bool wait_for_late_flip(std::chrono::steady_clock::time_point deadline) {
     uint64_t flips;
     {
@@ -1186,7 +1360,7 @@ static bool wait_for_late_flip(std::chrono::steady_clock::time_point deadline) {
     }
     constexpr auto kStep = std::chrono::microseconds(250);
     for (auto now = std::chrono::steady_clock::now(); now < deadline; now = std::chrono::steady_clock::now()) {
-        threads::park_sleep_until(std::min(deadline, now + kStep));
+        vsync_park(std::min(deadline, now + kStep), deadline);
         std::lock_guard<std::mutex> lk(g_flip_mutex);
         update_flips();
         if (g_flip_count != flips) return true;
@@ -1291,7 +1465,9 @@ HLE(gx2, GX2GetContextStateDisplayList) {
 }
 
 // ---------------------------------------------------------------- display lists
+#define NATIVE_LIST_SERIAL()
 HLE(gx2, GX2BeginDisplayListEx) {
+    NATIVE_LIST_SERIAL();
     if (Recording* rec = claim_rec()) {
         rec->start = rec->pos = arg(c, 0);
         rec->end = arg(c, 0) + arg(c, 1);
@@ -1301,6 +1477,7 @@ HLE(gx2, GX2BeginDisplayListEx) {
     }
 }
 HLE(gx2, GX2EndDisplayList) {
+    NATIVE_LIST_SERIAL();
     uint32 size = 0;
     if (Recording* rec = recording()) {
         size = rec->pos - rec->start;
@@ -1329,6 +1506,7 @@ HLE(gx2, GX2GetCurrentDisplayList) {
 // A list called while another is recorded runs with that one (its blocks are noted for it); a call
 // from the command stream takes the blocks of the list as they are now with it (submitted_uniforms.h).
 static void call_display_list(uint32 list, uint32 size) {
+    NATIVE_LIST_SERIAL();
     if (Recording* rec = recording(); rec && rec->start) {
         if (submitted_uniforms_on()) g_rec_calls[rec - g_recs].push_back(list);
         emit(OP_CALL, {list, size});
@@ -1339,12 +1517,14 @@ static void call_display_list(uint32 list, uint32 size) {
     emit(OP_CALL, {list, size});
     if (s) emit_host(OP_SUBMITTED_UNIFORMS, {});
 }
-HLE(gx2, GX2CallDisplayList) { call_display_list(arg(c, 0), arg(c, 1)); }
-HLE(gx2, GX2DirectCallDisplayList) { call_display_list(arg(c, 0), arg(c, 1)); }
+HLE(gx2, GX2CallDisplayList) { NATIVE_COVERAGE(kCallList, c->lr, 1, arg(c, 0)); call_display_list(arg(c, 0), arg(c, 1)); }
+HLE(gx2, GX2DirectCallDisplayList) { NATIVE_COVERAGE(kCallList, c->lr, 1, arg(c, 0)); call_display_list(arg(c, 0), arg(c, 1)); }
 
 // ---------------------------------------------------------------- draws
-HLE(gx2, GX2DrawEx) { mod_actor_shadow_proof::draw_submitted(arg(c,1));emit(OP_DRAW, {arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)}); }
-HLE(gx2, GX2DrawIndexedEx) { mod_actor_shadow_proof::draw_submitted(arg(c,1));emit(OP_DRAW_INDEXED, {arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5)}); }
+// (native_coverage.h: a draw recorded into a display list counts as "list")
+#define COVERAGE_DRAW(count_, mesh_) ((void)0)
+HLE(gx2, GX2DrawEx) { COVERAGE_DRAW(arg(c, 1), arg(c, 2)); mod_actor_shadow_proof::draw_submitted(arg(c,1));emit(OP_DRAW, {arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)}); }
+HLE(gx2, GX2DrawIndexedEx) { COVERAGE_DRAW(arg(c, 1), arg(c, 3)); mod_actor_shadow_proof::draw_submitted(arg(c,1));emit(OP_DRAW_INDEXED, {arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5)}); }
 
 // ---------------------------------------------------------------- clears and copies
 static float farg(Cpu* c, int i) { return (float)c->f[1 + i].ps0; }
@@ -1357,18 +1537,21 @@ static void put_struct(std::vector<uint32>& p, uint32 addr, uint32 words) {
     if (addr) memcpy(&p[at], mem::ptr(addr), words * 4);
 }
 HLE(gx2, GX2ClearColor) {
+    NATIVE_COVERAGE(kClear, c->lr, 1, 0);
     std::vector<uint32> p;
     put_struct(p, arg(c, 0), kColorBufferWords);
     for (int i = 0; i < 4; i++) p.push_back(fbits(farg(c, i)));
     emit(OP_CLEAR_COLOR, p.data(), (uint32)p.size());
 }
 HLE(gx2, GX2ClearDepthStencilEx) {
+    NATIVE_COVERAGE(kClear, c->lr, 1, 0);
     std::vector<uint32> p;
     put_struct(p, arg(c, 0), kDepthBufferWords);
     p.insert(p.end(), {fbits(farg(c, 0)), arg(c, 1) & 0xFF, arg(c, 2)});
     emit(OP_CLEAR_DEPTH, p.data(), (uint32)p.size());
 }
 HLE(gx2, GX2ClearBuffersEx) {
+    NATIVE_COVERAGE(kClear, c->lr, 1, 0);
     std::vector<uint32> p;
     put_struct(p, arg(c, 0), kColorBufferWords);
     put_struct(p, arg(c, 1), kDepthBufferWords);
@@ -1382,6 +1565,7 @@ HLE(gx2, GX2SetClearDepthStencil) {
     db->clearStencil = arg(c, 1) & 0xFF;
 }
 HLE(gx2, GX2CopySurface) {
+    NATIVE_COVERAGE(kCopy, c->lr, 1, 0);
     // debug: WWHD_COPYDBG=1 logs each copy as issued (thread, caller, source and destination images)
     static const bool dbg = getenv("WWHD_COPYDBG") != nullptr;
     if (dbg)
@@ -1404,13 +1588,14 @@ HLE(gx2, GX2CopySurface) {
     }
 }
 HLE(gx2, GX2CopyColorBufferToScanBuffer) {
+    NATIVE_COVERAGE(kCopy, c->lr, 1, 1);
     std::vector<uint32> p;
     put_struct(p, arg(c, 0), kColorBufferWords);
     p.push_back(arg(c, 1));
     emit(OP_COPY_TO_SCAN, p.data(), (uint32)p.size());
 }
-HLE(gx2, GX2ExpandAAColorBuffer) { emit(OP_EXPAND_COLOR, {arg(c, 0)}); }
-HLE(gx2, GX2ExpandDepthBuffer) { emit(OP_EXPAND_DEPTH, {arg(c, 0)}); }
+HLE(gx2, GX2ExpandAAColorBuffer) { NATIVE_COVERAGE(kExpand, c->lr, 1, 0); emit(OP_EXPAND_COLOR, {arg(c, 0)}); }
+HLE(gx2, GX2ExpandDepthBuffer) { NATIVE_COVERAGE(kExpand, c->lr, 1, 1); emit(OP_EXPAND_DEPTH, {arg(c, 0)}); }
 HLE(gx2, GX2Invalidate) { emit(OP_INVALIDATE, {arg(c, 0), arg(c, 1), arg(c, 2)}); }
 
 // ---------------------------------------------------------------- submission and presentation
@@ -1521,6 +1706,7 @@ HLE(gx2, GX2SwapScanBuffers) {
             present_observer::fail("diagnostic swap ID ordering/reset mismatch");
         g_pending_flips.push_back({g_swap_count, std::chrono::steady_clock::now(), !hold});
     }
+    if (latency_test::on()) latency_test::game_swap(g_swap_count);  // (test: latency_test.h)
     // depth peeks of this frame (the sun's glare test) are answered before the game's next step reads
     // them, as on the Wii U (gfx/depth_peek.h)
     gfx::depth_peek::wait_answered();
@@ -1556,6 +1742,12 @@ HLE(gx2, GX2GetSwapStatus) {
 }
 HLE(gx2, GX2SetSwapInterval) { g_swap_interval = std::max<uint32>(arg(c, 0), 1); }
 HLE(gx2, GX2WaitForVsync) {
+#ifdef WWHD_VK_SMOOTH
+    struct VsyncRow {  // (gfx/vulkan/frame_breakdown.h)
+        int64_t start = gfxvk::frame_breakdown::enabled() ? int64_t(gfxvk::frame_breakdown::now_ns()) : 0;
+        ~VsyncRow() { if (start) gfxvk::frame_breakdown::game_vsync(start, int64_t(gfxvk::frame_breakdown::now_ns())); }
+    } vsyncRow;
+#endif
     if(uncapped_benchmark()) {
         BlockingScope b;
         // The queue fence follows earlier swaps, whose presentation path waits
@@ -1610,10 +1802,10 @@ HLE(gx2, GX2WaitForVsync) {
         const char* value = getenv("WWHD_VK_READY_FLIP_PARK");
         return render::vulkan() && value && !strcmp(value, "1");
     }();
-    threads::park_sleep_until(deadline, preciseSleep,
+    vsync_park(deadline, deadline, preciseSleep,
         readyFlipPark ? ready_flip_before_resume : nullptr);
 #else
-    threads::park_sleep_until(deadline, preciseSleep);
+    vsync_park(deadline, deadline, preciseSleep);
 #endif
     std::lock_guard<std::mutex> lk(g_flip_mutex);
     update_flips();
@@ -1716,6 +1908,7 @@ void gx2_ss_load(ss::Reader& r) {
     std::lock_guard<std::recursive_mutex> lk(g_exec_mutex);
     r.u32();
     r.bytes(g_regs, sizeof g_regs);
+    forward::note(0, g_regs, kNumRegs);
     g_register_blocks = {};
     g_register_blocks.include(g_regs);
     g_contexts.clear();

@@ -58,13 +58,24 @@ inline bool migrate(story_mail::Book& b) {
     if (!b.usable() || !b.has(kOld, kKeyActive)) return false;
     const uint8_t active = b.get(kOld, kKeyActive);
     if (active != 1 && active != 2) return false;  // a long name
-    for (uint16_t key : {uint16_t(kKeySlot + 0), uint16_t(kKeySlot + 1), uint16_t(kKeySlot + 2), uint16_t(kKeyItem + 0),
-                         uint16_t(kKeyItem + 1), uint16_t(kKeyItem + 2), kKeyActive}) {
-        if (!b.has(kOld, key)) continue;
-        const uint8_t v = b.get(kOld, key);
-        b.erase(kOld, key);  // (first: the old record's place takes the new one, so a full book still works)
-        if (!b.has(kRecordSet, key)) b.set(kRecordSet, key, v);
-    }
+    // a save from 0.5.0-5/6 (upstream's long names and Link's appearance came later): its kinds 27, 28 and 29 are
+    // all the item sets' (28 = the stored set's mod items, 29 = its notebook; 28 is Link's appearance since v0.5.2)
+    struct { uint8_t from, to; } const moves[] = {{kOld, kRecordSet},
+                                                 {story_mail::kRecordItemSetModItemOld, kRecordSetItem},
+                                                 {story_mail::kRecordItemSetNotebookOld, kRecordSetNotebook}};
+    for (auto m : moves)
+        for (bool again = true; again;) {
+            again = false;
+            for (unsigned r = 0; r < b.records(); r++) {
+                if (b.record_kind(r) != m.from) continue;
+                const uint16_t key = b.record_key(r);
+                const uint8_t v = b.record_value(r);
+                b.erase(m.from, key);  // (first: the old record's place takes the new one, so a full book still works)
+                if (!b.has(m.to, key)) b.set(m.to, key, v);
+                again = true;
+                break;
+            }
+        }
     return true;
 }
 

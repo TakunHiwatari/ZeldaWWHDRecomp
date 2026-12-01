@@ -16,10 +16,13 @@
 #include "savestate.h"
 #include "mods/content.h"
 #include <sys/mman.h>
+#include <unistd.h>
+#define wwhd_test_pid getpid
 // hle/fs.cpp reports opened language packs to the right-to-left text support (not under test)
 namespace rtl_text { void language_pack_opened(const std::string&) {} }
 namespace game_layouts { void note_open(const std::string&, const std::string&) {} }
 namespace link_poses { void note_open(const std::string&, const std::string&) {} }
+namespace link_masks { void note_open(const std::string&, const std::string&) {} }
 namespace achievements { void note_open(const std::string&, const std::string&) {} }
 namespace fs=std::filesystem;
 namespace {std::map<std::string,PpcFunc>& functions(){static std::map<std::string,PpcFunc> f;return f;}constexpr uint32_t base=0x10000000;}
@@ -47,7 +50,8 @@ int main(int argc,char** argv){
  auto address=mem::ptr(base);constexpr size_t memory_size=65536;
  auto memory=mmap(address,memory_size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0);
  assert(memory==address);
- auto root=fs::temp_directory_path()/("wwhd-fs-content-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ // the process ID too: ctest -j starts mod_content_fs_off and _on at the same moment
+ auto root=fs::temp_directory_path()/("wwhd-fs-content-"+std::to_string(wwhd_test_pid())+"-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
  config::game_dir=(root/"game").string();config::save_dir=(root/"save").string();
  auto original=root/"game"/"content"/"Common"/"model.bin",replacement=root/"mod"/"Common"/"model.bin";
  fs::create_directories(original.parent_path());fs::create_directories(replacement.parent_path());fs::create_directories(root/"game"/"code");fs::create_directories(root/"game"/"meta");fs::create_directories(root/"save"/"user");

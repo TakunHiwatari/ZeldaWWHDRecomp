@@ -90,3 +90,4 @@ extern "C" void site_027FDF78(Cpu* c) {
     for (uint32_t i = 0; i < 4; i++) st32(copy + 0x114 + 4 * i, f.colour[i]);
     c->r[31] = copy;
 }
+

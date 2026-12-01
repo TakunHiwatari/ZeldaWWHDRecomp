@@ -139,8 +139,11 @@ void old_records() {
     assert(b.set(old, kKeySlot + 0, 12) && b.set(old, kKeySlot + 1, 0xFF) && b.set(old, kKeySlot + 2, 0));
     assert(b.set(old, kKeyItem + 0, 0x27) && b.set(old, kKeyItem + 1, 0xFF) && b.set(old, kKeyItem + 2, 0x20));
     assert(b.set(old, kKeyActive, 2));
+    assert(b.set(story_mail::kRecordItemSetModItemOld, 0x0105, 0b101) && b.set(story_mail::kRecordItemSetNotebookOld, 1, 0b010));
     assert(migrate(b) && !migrate(b));
-    assert(!b.has(old, kKeyActive) && !b.has(old, kKeySlot + 0) && b.free_records() == story_mail::kRecords - 7);
+    assert(!b.has(old, kKeyActive) && !b.has(old, kKeySlot + 0) && b.free_records() == story_mail::kRecords - 9);
+    assert(!b.has(story_mail::kRecordAppearance, 0x0105) && b.get(kRecordSetItem, 0x0105) == 0b101);
+    assert(!b.has(story_mail::kRecordItemSetNotebookOld, 1) && b.get(kRecordSetNotebook, 1) == 0b010);
     assert(active_set(b) == 2 && b.get(kRecordSet, kKeySlot + 0) == 12 && b.get(kRecordSet, kKeyItem + 2) == 0x20);
     Mem m = fixture();
     put(m, 0, kNone), put(m, 1, kNone), put(m, 2, kNone);

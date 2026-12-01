@@ -48,6 +48,7 @@ TOOL_FILES = [
     "tools/recomp/randomizer_compat.py",
     "tools/recomp/randomizer-usa.json",
     "tools/recomp/randomizer-eu.json",
+    "tools/recomp/randomizer-jp.json",
     "tools/rando/places.py",  # the spoiler map's places from the player's own stage files
     "tools/recomp/crlive.py",
     "tools/recomp/leaflocal.py",
@@ -77,6 +78,8 @@ INSTALLER_FILES = [
     "tools/installer/code_mods.py",
     "tools/installer/randomizer_seeds.py",
     "tools/installer/object_cache.py",
+    "tools/installer/build_cache.py",
+    "tools/installer/release_update.py",
     "tools/installer/shader_prebuild.py",
     "tools/installer/model_sweep.py",
     "tools/installer/sweep_merge.py",
@@ -346,6 +349,9 @@ def main():
         "gamecode_cflags": cflags,
         "link": link,
         "runtime_files": runtime_files,
+        # the game answers --build-identity (runtime/src/main.cpp): setup checks a new build with it before it
+        # replaces the one before, and keys the prepared shaders by its pipeline identity
+        "build_identity": 1,
     }
     with open(os.path.join(pkg, "sdk", "manifest.json"), "w") as f:
         json.dump(manifest, f, indent=1)

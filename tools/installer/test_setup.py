@@ -356,7 +356,7 @@ class AtomicReplace(unittest.TestCase):
                  mock.patch.object(setup, "get_toolchain", return_value=tc), \
                  mock.patch.object(setup, "run_logged", return_value="fixture compiler version"), \
                  mock.patch.object(setup, "free_space", return_value=20 << 30), \
-                 mock.patch.object(setup, "recompile", side_effect=lambda game, gen, hooks=False: Path(gen).mkdir()), \
+                 mock.patch.object(setup, "recompile", side_effect=lambda game, gen, hooks=False, cache_root=None: Path(gen).mkdir()), \
                  mock.patch.object(setup, "compile_gamecode", side_effect=compile_code), \
                  mock.patch.object(setup, "link_game", side_effect=lambda *a: Path(a[-1]).write_bytes(b"exe")), \
                  mock.patch.object(self.cm, "atomic_json", side_effect=contended):
@@ -512,10 +512,12 @@ class Titles(unittest.TestCase):
     def test_supported_ok(self):
         setup.check_title("0005000010143500")   # USA, the canonical build
         setup.check_title("0005000010143600")   # Europe (tools/recomp/builds/eu.json)
+        setup.check_title("0005000010143400")   # Japan (tools/recomp/builds/jp.json)
 
     def test_unsupported(self):
-        with self.assertRaisesRegex(setup.SetupError, "Japan.*can be built from"):
-            setup.check_title("0005000010143400")
+        with mock.patch.dict(setup.TITLE_IDS, {"0005000010143700": "Elsewhere"}):  # a region with no map
+            with self.assertRaisesRegex(setup.SetupError, "Elsewhere.*can be built from"):
+                setup.check_title("0005000010143700")
         with self.assertRaisesRegex(setup.SetupError, "not The Wind Waker HD"):
             setup.check_title("000500001010ec00")
 
@@ -557,9 +559,16 @@ class ArchiveTitles(unittest.TestCase):
         self.assertEqual(folder, "0005000010143600_v0")
         self.assertIn("the update for The Wind Waker HD (Europe), version 16", notes[0])
 
+    def test_japanese_archive(self):
+        jp, jp_update = _title("0005000010143400", 0), _title("0005000e10143400", 16)
+        folder, notes = setup.archive_choice(self.info([jp, jp_update], jp))
+        self.assertEqual(folder, "0005000010143400_v0")
+        self.assertIn("the update for The Wind Waker HD (Japan), version 16", notes[0])
+
     def test_other_region(self):
-        with self.assertRaisesRegex(setup.SetupError, "archive contains the Japan version"):
-            setup.archive_choice(self.info([_title("0005000010143400", 0), _title("0005000e10143400", 16)]))
+        with mock.patch.dict(setup.TITLE_IDS, {"0005000010143700": "Elsewhere"}):  # a region with no map
+            with self.assertRaisesRegex(setup.SetupError, "archive contains the Elsewhere version"):
+                setup.archive_choice(self.info([_title("0005000010143700", 0)]))
 
     def test_other_game(self):
         with self.assertRaisesRegex(setup.SetupError, "does not contain The Wind Waker HD.*title 00050000-1010EC00"):
@@ -1042,7 +1051,7 @@ class CodeModsBuild(unittest.TestCase):
                                   manifest={"platform": "fixture", "toolchain": {}, "exe": "fixture"},
                                   exe=str(data / "bin/fixture"), exe_dir=str(data / "bin"),
                                   version="test", state=lambda: {})
-            def translate(game, gen, hooks=False):
+            def translate(game, gen, hooks=False, cache_root=None):
                 Path(gen).mkdir()
                 Path(gen, "mode.txt").write_text("on" if hooks else "off")
                 return 1
@@ -1120,7 +1129,7 @@ class CodeModsBuild(unittest.TestCase):
                                   manifest={"toolchain": {}, "exe": "fixture"},
                                   args=SimpleNamespace(jobs=4))
             mode = []
-            def translate(game, gen, hooks=False):
+            def translate(game, gen, hooks=False, cache_root=None):
                 Path(gen).mkdir(); mode[:] = [hooks]
             def compile_code(tc, manifest, gen, obj, jobs, **kwargs):
                 Path(obj).mkdir(); kwargs["cancel"](); kwargs["progress"](1, 1)
@@ -1426,6 +1435,85 @@ class StoryNotebookStep(unittest.TestCase):
         ok, _, text = self.run_step(raise_error=setup.subprocess.TimeoutExpired("wwhd", 600))
         self.assertFalse(ok)
         self.assertIn("Mods menu", text)
+
+
+class ScriptsAreAscii(unittest.TestCase):
+    def test_setup_scripts_read_the_same_in_every_windows_language(self):
+        # issue #552 (where it was not the cause): the scripts setup runs and hashes stay plain ASCII, so a tool
+        # that reads one with the Windows language encoding gets the same text, and no file needs a BOM
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        names = []
+        for folder in ("tools", os.path.join("tools", "recomp"), os.path.join("tools", "installer")):
+            for name in sorted(os.listdir(os.path.join(root, folder))):
+                if name.endswith(".py") and not name.startswith("test_"):
+                    with open(os.path.join(root, folder, name), "rb") as f:
+                        if not f.read().isascii():
+                            names.append(os.path.join(folder, name))
+        self.assertEqual(names, [])
+
+
+class PublishBuildRetry(unittest.TestCase):
+    """Issues #672, #674: right after the check run, a virus scanner can keep the new game open for a moment, so the
+    bin.staging -> bin rename is denied although nothing runs; setup waits and tries again."""
+
+    def _staged(self, d, with_previous_bin=False):
+        data = os.path.join(d, "data")
+        staging = os.path.join(data, setup.STAGING_DIR)
+        os.makedirs(staging)
+        with open(os.path.join(staging, setup.STAGING_MARK), "w") as f:
+            json.dump({"state": "verified"}, f)
+        with open(os.path.join(staging, "wwhd"), "w") as f:
+            f.write("new")
+        exe_dir = os.path.join(data, "bin")
+        if with_previous_bin:
+            os.makedirs(exe_dir)
+            with open(os.path.join(exe_dir, "wwhd"), "w") as f:
+                f.write("old")
+        return data, staging, exe_dir
+
+    def _flaky_replace(self, failures):
+        real = os.replace
+        left = {"n": failures}
+
+        def replace(src, dst):
+            if left["n"] > 0:
+                left["n"] -= 1
+                raise PermissionError(5, "Access is denied", src)
+            return real(src, dst)
+        return replace
+
+    def test_a_briefly_locked_staging_folder_is_published_after_retrying(self):
+        with tempfile.TemporaryDirectory() as d:
+            data, staging, exe_dir = self._staged(d)
+            with mock.patch.object(setup.os, "replace", side_effect=self._flaky_replace(3)), \
+                    mock.patch.object(setup.time, "sleep") as sleep:
+                setup.publish_build(staging, exe_dir, data)
+            self.assertFalse(os.path.exists(staging))
+            with open(os.path.join(exe_dir, "wwhd")) as f:
+                self.assertEqual(f.read(), "new")
+            self.assertEqual(sleep.call_count, 3)
+
+    def test_an_update_keeps_the_previous_game_after_retrying(self):
+        with tempfile.TemporaryDirectory() as d:
+            data, staging, exe_dir = self._staged(d, with_previous_bin=True)
+            with mock.patch.object(setup.os, "replace", side_effect=self._flaky_replace(2)), \
+                    mock.patch.object(setup.time, "sleep"):
+                setup.publish_build(staging, exe_dir, data)
+            with open(os.path.join(exe_dir, "wwhd")) as f:
+                self.assertEqual(f.read(), "new")
+            with open(os.path.join(data, setup.PREVIOUS_DIR, "wwhd")) as f:
+                self.assertEqual(f.read(), "old")
+
+    def test_a_folder_that_stays_locked_reports_it_and_names_the_antivirus(self):
+        with tempfile.TemporaryDirectory() as d:
+            data, staging, exe_dir = self._staged(d)
+            with mock.patch.object(setup.os, "replace", side_effect=self._flaky_replace(1000)), \
+                    mock.patch.object(setup.time, "sleep"):
+                with self.assertRaises(setup.SetupError) as cm:
+                    setup.publish_build(staging, exe_dir, data)
+            self.assertIn("is in use", str(cm.exception))
+            self.assertIn("antivirus", str(cm.exception))
+            self.assertTrue(os.path.isdir(staging))  # nothing half-published
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@
 #include "Cafe/HW/Latte/ISA/LatteReg.h"
 #include "Cafe/HW/Latte/ISA/RegDefines.h"
 #include "backend.h"
+#include "gfx/vulkan/draw_thread_locks.h"
 #include "dynres.h"
 #include "stereo.h"
 #include "../stereo_projection.h"
@@ -31,6 +32,7 @@
 #include "render_prof.h"
 #include "background_shaders.h"
 #include "runtime.h"
+#include "../../interp.h"
 #include "gx2/gx2.h"
 #include "gx2/gx2_cmd.h"
 #include "shaders.h"
@@ -42,6 +44,11 @@
 #include "pipeline_state.h"
 #include "pipeline_worker.h"
 #include "pipeline_demand.h"
+#ifdef WWHD_VK_SMOOTH
+#include "pipeline_future.h"
+#include "record_mt.h"
+#include "record_tokens.h"
+#endif
 #include "pipeline_failure.h"
 #include "settings.h"
 #include "vertex_formats.h"
@@ -49,8 +56,15 @@
 #include "index_conversion.h"
 #include "vertex_history.h"
 #include "vertex_snapshot_history.h"
+#include "pass_reuse.h"
 #include "hud_coverage.h"
 #include "reproj.h"
+#include "../draw_batch.h"   // (same-state draw runs: batch_draw.h)
+#include "batch_glsl.h"
+#include "shader_compiler.h"
+#include <map>
+#include <thread>
+#include "drawoff/vertex_source.h"  // WWHD_VERTEX_PTR: vertex reads (drawoff c2: a list's copies at the original address)
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -67,6 +81,13 @@
 extern "C" uint64_t g_shader_state_gen;
 using namespace Latte;
 namespace gfxvk {
+// diagnostics (the [vulkan pipeline stalls] line of the performance report): pipelines compiled on the
+// render thread (no async ticket, or async off), render-thread waits for a pending compile, and
+// background-lane requests / admissions / declines (the pass subset's masked variants)
+uint64_t g_pipelineSyncCompiles = 0, g_pipelineRenderWaits = 0, g_pipelineBudgetWaits = 0;
+uint64_t g_backgroundRequests = 0, g_backgroundAdmitted = 0, g_backgroundDeclined = 0;
+uint64_t g_backgroundWaits = 0;  // waits for a background variant: must stay 0 (the shutdown drain aside)
+bool g_drainingPipelines = false;  // drain_pending_guest_pipelines (shutdown): its waits aren't counted
 namespace {
 bool preparation_stats_enabled() {
   static const bool enabled=std::getenv("WWHD_VK_STATS")!=nullptr;
@@ -109,6 +130,15 @@ struct DrawBatchState {
 };
 DrawBatchState drawBatchState;
 uint64_t drawBatchSubmissions = 0;
+// a draw batch's submission (draw, packet replay, batch flushes); the record worker's multi-threaded recording may skip
+// it (record_mt.h bit 64), WWHD_VK_BATCH_AT_PASS_END may defer it (batch_pass_end.h)
+static void draw_batch_submit() {
+#ifdef WWHD_VK_SMOOTH
+  if (record_mt::skip_draw_batch()) return;  // (record_mt.h bit 64)
+#endif
+  flush_async();
+  ++drawBatchSubmissions;
+}
 bool aoPrivateReplay = false;
 struct AoPrivate {
   uint32_t source = 0;
@@ -253,39 +283,39 @@ UploadSlice vertex_snapshot(uint32_t binding, uint32_t address, uint32_t size,
     return e && !std::strcmp(e, "1") && preparation_stats_enabled();
   }();
   if (probeEnabled) {
-    static VertexHistoryProbe probe;
+    DRAW_THREAD_STATIC(probe, VertexHistoryProbe);
     const uint32_t distance = probe.observe(reinterpret_cast<uintptr_t>(R.device),
         R.submissionGeneration, binding, address, size, bounded);
     if (bounded && binding < probe.bindings.size()) {
-      ++R.vertexHistoryRequests;
+      ++draw_counters().vertexHistoryRequests;
       if (distance) {
-        ++R.vertexHistoryMatches;
-        R.vertexHistoryBytes += size;
-        ++R.vertexHistoryDistances[distance - 1];
+        ++draw_counters().vertexHistoryMatches;
+        draw_counters().vertexHistoryBytes += size;
+        ++draw_counters().vertexHistoryDistances[distance - 1];
       }
     }
   }
   if (!enabled)
-    return snapshot(mem::ptr(address), size, 4);
+    return snapshot(WWHD_VERTEX_PTR(address, size), size, 4);
   static const bool historyEnabled = [] {
     const char* e = std::getenv("WWHD_VK_VERTEX_HISTORY_REUSE");
     return e && !std::strcmp(e, "1");
   }();
-  static std::array<VertexSnapshotHistory<UploadSlice>, 16> cache{};
-  static uint64_t generation = ~0ull;
-  static VkDevice device = VK_NULL_HANDLE;
+  struct Memo { std::array<VertexSnapshotHistory<UploadSlice>, 16> cache{}; uint64_t generation = ~0ull; VkDevice device = VK_NULL_HANDLE; };
+  DRAW_THREAD_STATIC(memo, Memo);
+  auto& cache = memo.cache; auto& generation = memo.generation; auto& device = memo.device;
   if (device != R.device || generation != R.submissionGeneration) {
     for (auto& h : cache) h.reset();  // keeps the CPU copies' capacity
     device = R.device;
     generation = R.submissionGeneration;
   }
   if (binding >= cache.size())
-    return snapshot(mem::ptr(address), size, 4);
+    return snapshot(WWHD_VERTEX_PTR(address, size), size, 4);
   auto &history = cache[binding];
   auto &last = history.last;
   if (!bounded) {
     history.reset();
-    return snapshot(mem::ptr(address), size, 4);
+    return snapshot(WWHD_VERTEX_PTR(address, size), size, 4);
   }
   // One exact matching payload per draw; secondary is consulted only when
   // the original consecutive key differs, never after a changed-byte miss.
@@ -293,29 +323,29 @@ UploadSlice vertex_snapshot(uint32_t binding, uint32_t address, uint32_t size,
       ? &last : historyEnabled ? history.secondary(address, size) : nullptr;
   const bool secondary = candidate && candidate != &last;
   if (candidate) {
-    ++R.vertexReuseChecks;
-    if (secondary) ++R.vertexHistoryReuseChecks;
+    ++draw_counters().vertexReuseChecks;
+    if (secondary) ++draw_counters().vertexHistoryReuseChecks;
     static const bool timed = std::getenv("WWHD_VK_STATS") != nullptr;
     std::chrono::steady_clock::time_point start;
     if (timed) start = std::chrono::steady_clock::now();
     // the entry's CPU copy, not candidate->slice.mapped, unless the entry was made with direct reads
     // (host-cached upload memory: see vertex_snapshot_history.h)
-    const bool equal = VertexSnapshotHistory<UploadSlice>::equal(*candidate, mem::ptr(address));
+    const bool equal = VertexSnapshotHistory<UploadSlice>::equal(*candidate, WWHD_VERTEX_PTR(address, size));
     if (timed)
-      R.vertexReuseCompareNs += std::chrono::duration_cast<std::chrono::nanoseconds>(
+      draw_counters().vertexReuseCompareNs += std::chrono::duration_cast<std::chrono::nanoseconds>(
           std::chrono::steady_clock::now() - start).count();
     if (equal) {
-      ++R.vertexReuseHits;
-      R.vertexReuseBytes += size;
+      ++draw_counters().vertexReuseHits;
+      draw_counters().vertexReuseBytes += size;
       if (secondary) {
-        ++R.vertexHistoryReuseHits;
-        R.vertexHistoryReuseBytes += size;
+        ++draw_counters().vertexHistoryReuseHits;
+        draw_counters().vertexHistoryReuseBytes += size;
         history.promote();
       }
       return history.last.slice;
     }
   }
-  return history.remember(address, size, mem::ptr(address), historyEnabled, R.uploadReadsDirect,
+  return history.remember(address, size, WWHD_VERTEX_PTR(address, size), historyEnabled, R.uploadReadsDirect,
                           [](const void* bytes, size_t n) { return snapshot(bytes, n, 4); });
 }
 
@@ -333,12 +363,12 @@ UploadSlice cpu_vertex_stream(const LatteParsedFetchShaderBufferGroup& g, uint32
   auto slice = allocate_upload(std::max<size_t>(size_t(bytes), 16), 16);
   auto* out = static_cast<uint32_t*>(slice.mapped);
   if (bytes < slice.size) std::memset(static_cast<uint8_t*>(slice.mapped) + bytes, 0, slice.size - bytes);
-  const auto* guest = static_cast<const uint8_t*>(mem::ptr(addr));
+  const auto* guest = static_cast<const uint8_t*>(WWHD_VERTEX_PTR(addr, size));
   for (int j = 0; j < g.attribCount; ++j) {
     const auto& a = g.attrib[j];
     if (!vk::cpu_vertex_selected(a, R.vertexDiagnostics.cpuClasses)) continue;
     uint32_t probe[4];
-    static std::set<std::tuple<unsigned, unsigned, unsigned, unsigned>> unsupported;
+    DRAW_THREAD_STATIC(unsupported, std::set<std::tuple<unsigned, unsigned, unsigned, unsigned>>);
     uint8_t zero[16]{};
     if (!vk::cpu_decode_attribute(a, zero, probe) &&
         unsupported.insert({unsigned(a.format), unsigned(a.nfa), unsigned(a.isSigned), unsigned(a.endianSwap)}).second)
@@ -367,9 +397,9 @@ UploadSlice vertex_window_snapshot(uint32_t binding,uint32_t address,uint32_t re
                                    uint32_t begin,uint32_t length,
                                    const void* source=nullptr,bool poisonUnused=false) {
   using Entry=VertexWindowEntry<UploadSlice>;
-  static std::array<Entry,16> entries{};
-  static VkDevice device=VK_NULL_HANDLE;
-  static uint64_t generation=~0ull;
+  struct Memo { std::array<Entry,16> entries{}; VkDevice device=VK_NULL_HANDLE; uint64_t generation=~0ull; };
+  DRAW_THREAD_STATIC(memo, Memo);
+  auto& entries=memo.entries; auto& device=memo.device; auto& generation=memo.generation;
   if(device!=R.device || generation!=R.submissionGeneration) {
     for(auto& e:entries) e.clear();
     device=R.device;generation=R.submissionGeneration;
@@ -377,13 +407,13 @@ UploadSlice vertex_window_snapshot(uint32_t binding,uint32_t address,uint32_t re
   static const bool reuse=[] {const char* e=std::getenv("WWHD_VK_REUSE_VERTEX_SNAPSHOTS");
     return e && !std::strcmp(e,"1");}();
   Entry* entry=reuse && binding<entries.size()?&entries[binding]:nullptr;
-  const auto* fresh=static_cast<const uint8_t*>(source?source:mem::ptr(address))+begin;
+  const auto* fresh=static_cast<const uint8_t*>(source?source:WWHD_VERTEX_PTR(address,reservation))+begin;
   // compares the entry's CPU copy of the window, not the mapped slice, unless the entry was made with
   // direct reads (host-cached upload memory; vertex_snapshot_history.h)
   if(entry && entry->matches(address,reservation,begin,length)) {
-    ++R.vertexReuseChecks;
+    ++draw_counters().vertexReuseChecks;
     if(entry->equal(fresh)) {
-      ++R.vertexReuseHits;R.vertexReuseBytes+=length;return entry->slice;
+      ++draw_counters().vertexReuseHits;draw_counters().vertexReuseBytes+=length;return entry->slice;
     }
   }
   // the slice gets the bytes of the entry's copy (one read of guest memory), or fresh if direct
@@ -488,6 +518,7 @@ VertexExtent indexed_vertex_extent(const void* data, size_t count,
 // indexed_vertex_extent over the same bytes.
 VertexExtent cached_index_extent(bufcache::Entry& e, const void* data, size_t count, uint32_t width,
                                  bool restart, int32_t baseVertex) {
+  draw_locks::Guard locked(draw_locks::kBuffers);  // (draw threads: a shared cache)
   const uint64_t key = uint64_t(count) | uint64_t(width) << 40 | uint64_t(restart) << 48;
   if (e.memoKey != key) {
     if (!data) return {};  // no bytes to scan: the full binding is copied (always safe)
@@ -650,10 +681,20 @@ struct PendingPipeline {
   VkShaderModule modules[2]{};
   std::optional<PipelineDemandTicket> ticket;
   std::shared_ptr<PipelineRecipe> recipe;
-  bool keepRecipe = true;  // false: a HUD coverage variant (hud_coverage.h), never recorded as a recipe
+  // false: a HUD coverage variant (hud_coverage.h) or a pass subset's masked variant (pass_reuse.h),
+  // never recorded as a recipe
+  bool keepRecipe = true;
+  bool background = false;  // compiled in the background lane (PipelineVariant::background)
+#ifdef WWHD_VK_SMOOTH
+  // the ticket, moved here when a draw queued the compile to the record worker (pipeline_future.h)
+  std::shared_ptr<pipeline_future::Future> future;
+#endif
   ~PendingPipeline() {
     // Even abandoned jobs can still read these immutable prerequisites.
     if (ticket) ticket->discard_and_wait();
+#ifdef WWHD_VK_SMOOTH
+    if (future) pipeline_future::discard(*future);
+#endif
     for (auto module : modules)
       if (module) vkDestroyShaderModule(device, module, nullptr);
   }
@@ -668,6 +709,15 @@ struct Pipeline {
   const LatteFetchShader* trimFetch = nullptr;
   const vk::Shader* trimVertex = nullptr;
   std::vector<BindingTrimMetadata> bindingTrims;
+  // pass subset (pass_reuse.h, draw()): this pipeline's masked variant last used, by the slots it takes
+  // over and their formats, so a subset draw doesn't build and look up a second 208-byte key each time;
+  // declinedFrame: the frame the background lane last had no room for it (asked again next frame)
+  struct MaskedVariant {
+    uint32_t clearMask = 0;
+    std::array<VkFormat, 8> formats{};
+    struct Pipeline* pipeline = nullptr;
+    uint64_t declinedFrame = ~0ull;
+  } masked;
 };
 // Pipeline key: the two shader identities plus exactly the fixed-function state pipeline() bakes
 // in, normalized so that state the pipeline ignores (blend factors of attachments that do not
@@ -711,7 +761,10 @@ std::unordered_map<PipelineKey, Pipeline, PipelineKeyHash> pipelines;
 // never hold such a pipeline) keeps its size; that attachment's blend and mask are the coverage's own.
 PipelineKey pipeline_key(const uint32_t* r, const vk::Shader* vs, const vk::Shader* ps,
                          const LatteFetchShader* fs, VkPrimitiveTopology topology,
-                         const std::array<Surface*, 8>& colors, const Surface* depth, uint32_t covSlot = 0) {
+                         const std::array<Surface*, 8>& colors, const Surface* depth,
+                         uint32_t clearMask = 0, uint32_t covSlot = 0) {
+  // clearMask: CB_TARGET_MASK nibbles of colour slots a draw keeps from the open pass without writing
+  // them (pass_reuse.h subset); 0 everywhere else
   PipelineKey key;
   key.vs = vs->key; // process-local canonical variant; portable identity is separate
   key.ps = ps->key;
@@ -726,15 +779,16 @@ PipelineKey pipeline_key(const uint32_t* r, const vk::Shader* vs, const vk::Shad
   const uint32_t colorControl = r[REGADDR::CB_COLOR_CONTROL];
   uint32_t blending = 0;
   for (uint32_t i = 0; i < ncolor; ++i)
-    if (colors[i] && colors[i]->fmt.kind == FormatInfo::FLOAT && ((colorControl >> (8 + i)) & 1)) {
+    if (colors[i] && colors[i]->fmt.kind == FormatInfo::FLOAT && ((colorControl >> (8 + i)) & 1) &&
+        !((clearMask >> (4 * i)) & 15)) {
       blending |= 1u << i;
       // without SEPARATE_ALPHA_BLEND the alpha factors are the color ones
       const uint32_t raw = r[REGADDR::CB_BLEND0_CONTROL + i];
       key.blend[i] = raw & (raw & (1u << 29) ? 0x3FFF1FFFu : 0x00001FFFu);
     }
   key.colorControl = (colorControl & 0x00FF0000u) | (blending << 8);  // ROP, blend enables
-  key.targetMask = ncolor >= 8 ? r[REGADDR::CB_TARGET_MASK]
-                               : r[REGADDR::CB_TARGET_MASK] & ((1u << (4 * ncolor)) - 1);
+  const uint32_t targetMask = r[REGADDR::CB_TARGET_MASK] & ~clearMask;
+  key.targetMask = ncolor >= 8 ? targetMask : targetMask & ((1u << (4 * ncolor)) - 1);
   if (depth) {
     key.depthFormat = uint32_t(depth->fmt.pixel);
     const uint32_t dc = r[REGADDR::DB_DEPTH_CONTROL];
@@ -773,7 +827,7 @@ struct LastPipelineLookup {
   VkDevice device = VK_NULL_HANDLE;
   Pipeline* value = nullptr;
 };
-LastPipelineLookup lastPipelineLookup;
+DRAW_THREAD_VAR(last_pipeline_lookup, LastPipelineLookup)  // per thread (draw_thread_state.h)
 struct PipelineLookaside {
   std::array<LastPipelineLookup, 8> entries{};
   uint32_t next = 0;
@@ -789,7 +843,7 @@ struct PipelineLookaside {
     next = (next + 1) % entries.size();
   }
 };
-PipelineLookaside pipelineLookaside;
+DRAW_THREAD_VAR(pipeline_lookaside, PipelineLookaside)
 bool pipeline_lookaside_enabled() {
   static const bool enabled = [] {
     const char* e = std::getenv("WWHD_VK_PIPELINE_LOOKASIDE");
@@ -826,11 +880,19 @@ void capture_pipeline_failure(VkResult result, vk::Shader* vs, vk::Shader* ps,
 // wait=false: poll, or wait at most budgetNs (Shader compile Fast), and return with the
 // compile still pending when it is not done by then
 Pipeline& resolve_pending_pipeline(Pipeline& pipeline, bool wait = true, bool present = false, uint64_t budgetNs = 0) {
+  draw_locks::Guard locked(draw_locks::kPipelines);  // (draw threads: a shared cache)
   if (pipeline.compileError) std::rethrow_exception(pipeline.compileError);
   if (!pipeline.pendingCompile) return pipeline;
   try {
     auto& pending = *pipeline.pendingCompile;
+    if (!wait && budgetNs) ++g_pipelineBudgetWaits;  // (Shader compile Fast: a bounded wait)
+#ifdef WWHD_VK_SMOOTH
+    auto* future = pending.future.get();  // (pipeline_future.h: the ticket is in the future)
+    std::optional<PipelineBuildResult> built =
+        future ? pipeline_future::poll(*future, wait ? 0 : budgetNs) : pending.ticket->wait_for(wait ? 0 : budgetNs);
+#else
     std::optional<PipelineBuildResult> built = pending.ticket->wait_for(wait ? 0 : budgetNs);
+#endif
     if (!built && !wait) return pipeline;
     if (!built) {
       // something must wait for this pipeline now: its compile and its shaders' SPIR-V jump the queues
@@ -841,11 +903,19 @@ Pipeline& resolve_pending_pipeline(Pipeline& pipeline, bool wait = true, bool pr
             std::lock_guard lock(shader->binary->mutex);
             if (shader->binary->ticket) shader->binary->ticket->prioritize();
           }
+#ifdef WWHD_VK_SMOOTH
+        if (future) pipeline_future::prioritize(*future); else
+#endif
         pending.ticket->prioritize();
       }
+      if (!g_drainingPipelines) ++(pending.background ? g_backgroundWaits : g_pipelineRenderWaits);
       if (present) begin_pipeline_pending_frame();
-      built = pending.ticket->wait(present ? std::function<void()>(present_completed_frame_while_pipeline_pending)
-                                           : std::function<void()>{});
+      const auto presentWhilePending = present ? std::function<void()>(present_completed_frame_while_pipeline_pending)
+                                               : std::function<void()>{};
+#ifdef WWHD_VK_SMOOTH
+      if (future) built = pipeline_future::wait(*future, presentWhilePending); else
+#endif
+      built = pending.ticket->wait(presentWhilePending);
     }
     R.pipelineCreateNs += built->compileNs;
     ++R.pipelineCreates;
@@ -872,25 +942,29 @@ Pipeline& resolve_pending_pipeline(Pipeline& pipeline, bool wait = true, bool pr
   }
 }
 // Shader compile (background_shaders.h): the targets a draw writes
-static bool writes_color(const uint32_t* r, int i) { return (r[REGADDR::CB_TARGET_MASK] >> (4 * i)) & 15; }
+static bool writes_color(const uint32_t* r, int i, uint32_t clearMask = 0) {
+  return ((r[REGADDR::CB_TARGET_MASK] & ~clearMask) >> (4 * i)) & 15;
+}
 static bool writes_depth(const uint32_t* r, const Surface* depth) {
   const uint32_t dc = r[REGADDR::DB_DEPTH_CONTROL];  // bit 0 stencil, bit 2 depth write
   return depth && ((dc & 4) || ((dc & 1) && depth->fmt.stencil));
 }
-static void track_drawn(const uint32_t* r, const std::array<Surface*, 8>& colors, Surface* depth) {
+static void track_drawn(const uint32_t* r, const std::array<Surface*, 8>& colors, Surface* depth,
+                        uint32_t clearMask = 0) {
   auto& t = bgshaders::tracker();
   for (int i = 0; i < 8; i++)
-    if (colors[i] && writes_color(r, i)) t.drawn(colors[i]->addr, R.frame);
+    if (colors[i] && writes_color(r, i, clearMask)) t.drawn(colors[i]->addr, R.frame);
   if (writes_depth(r, depth)) t.drawn(depth->addr, R.frame);
 }
 // The pipeline is still compiling: wait the frame's budget if this draw may be left out (true: draw
 // it now, ready or with the exact wait that follows), false: left out of this frame.
-static bool background_wait(const uint32_t* r, Pipeline& p, const std::array<Surface*, 8>& colors, Surface* depth) {
+static bool background_wait(const uint32_t* r, Pipeline& p, const std::array<Surface*, 8>& colors, Surface* depth,
+                            uint32_t clearMask = 0) {
   auto& t = bgshaders::tracker();
   bgshaders::TargetFacts written[8], depthFacts;
   int count = 0;
   for (int i = 0; i < 8; i++)
-    if (colors[i] && writes_color(r, i)) written[count++] = t.facts(colors[i]->addr, R.frame);
+    if (colors[i] && writes_color(r, i, clearMask)) written[count++] = t.facts(colors[i]->addr, R.frame);
   const bool depthWritten = writes_depth(r, depth);
   if (depthWritten) depthFacts = t.facts(depth->addr, R.frame);
   // the depth buffer the game's sun check peeks (peek_z) waits even before the first peek
@@ -906,7 +980,7 @@ static bool background_wait(const uint32_t* r, Pipeline& p, const std::array<Sur
   if (ready) return true;
   bgshaders::skipped(R.frame);
   for (int i = 0; i < 8; i++)
-    if (colors[i] && writes_color(r, i)) t.left_out(colors[i]->addr, R.frame);
+    if (colors[i] && writes_color(r, i, clearMask)) t.left_out(colors[i]->addr, R.frame);
   if (depthWritten) t.left_out(depth->addr, R.frame);
   return false;
 }
@@ -963,14 +1037,41 @@ VkPipelineColorBlendAttachmentState coverage_blend(const VkPipelineColorBlendAtt
 // Setup's Vulkan preparation (derive_guest_pipeline_recipe): pipeline() hands the recipe it would compile to this
 // sink instead of compiling it or taking a warmed pipeline. Render thread only.
 std::vector<std::shared_ptr<PipelineRecipe>>* g_recipeSink = nullptr;
+// What pipeline() makes besides a draw's ordinary pipeline (distinct names: both can be asked for).
+struct PipelineVariant {
+  // pass subset (pass_reuse.h): CB_TARGET_MASK nibbles of the colour slots a draw keeps from the open
+  // pass without writing them (blending off there too)
+  uint32_t clearMask = 0;
+  // 60 fps (generated), hud_coverage.h: the colour slot the pixel shader's HUD coverage variant writes
+  uint32_t covSlot = 0;
+  // compiled only in the background lane (begin_pipeline_background), never on the render thread and
+  // never waited for; never recorded as a recipe (pipeline database, template), never filed by the
+  // setup's sweeps, not taken from or counted as warm-up. A miss the lane has no room for (or with
+  // WWHD_VK_ASYNC_PIPELINES=0, or in the setup's preparation) returns declined_pipeline(), unstored.
+  bool background = false;
+};
+// pipeline()'s answer to a background request it did not admit (never stored, never drawn with)
+Pipeline& declined_pipeline_storage() {
+  DRAW_THREAD_STATIC(none, Pipeline);
+  return none;
+}
+Pipeline& declined_pipeline() {
+  auto& none = declined_pipeline_storage();
+  none = Pipeline{};
+  return none;
+}
 Pipeline &pipeline(const uint32_t *r, vk::Shader *vs, vk::Shader *ps,
                    LatteFetchShader *fs, VkPrimitiveTopology topology,
-                   const std::array<Surface *, 8> &colors, Surface *depth, uint32_t covSlot = 0) {
-  if(preparation_stats_enabled())++R.cpuPreparation.pipelineLookups;
-  if (g_recipeSink) covSlot = 0;  // (the setup's preparation: never a coverage variant)
-  const PipelineKey key = pipeline_key(r, vs, ps, fs, topology, colors, depth, covSlot);
+                   const std::array<Surface *, 8> &colors, Surface *depth,
+                   const PipelineVariant& variant = {}) {
+  draw_locks::Guard locked(draw_locks::kPipelines);  // (draw threads: a shared cache)
+  if(preparation_stats_enabled())++draw_counters().cpuPreparation.pipelineLookups;
+  const uint32_t clearMask = variant.clearMask;
+  // (the setup's preparation: never a coverage variant)
+  const uint32_t covSlot = g_recipeSink ? 0 : variant.covSlot;
+  const PipelineKey key = pipeline_key(r, vs, ps, fs, topology, colors, depth, clearMask, covSlot);
   // the setup's model sweep: every pipeline a swept archive's models use is filed under that archive (once each)
-  if (!covSlot && pipeline_groups::sweeping() && !pipeline_groups::sweeping_new_only()) {
+  if (!covSlot && !variant.background && pipeline_groups::sweeping() && !pipeline_groups::sweeping_new_only()) {
     static std::unordered_set<uint64_t> noted;
     for (const uint32_t group : pipeline_groups::sweeping_all()) {
       const uint64_t id = PipelineKeyHash{}(key) * 1099511628211ull ^ group;
@@ -990,30 +1091,40 @@ Pipeline &pipeline(const uint32_t *r, vk::Shader *vs, vk::Shader *ps,
       ncolor = i + 1;
   }
   VkFormat df = depth ? depth->fmt.pixel : VK_FORMAT_UNDEFINED;
-  if (lastPipelineLookup.device != R.device || pipelines.empty()) {
-    lastPipelineLookup = {};
-    pipelineLookaside = {};
+  if (last_pipeline_lookup().device != R.device || pipelines.empty()) {
+    last_pipeline_lookup() = {};
+    pipeline_lookaside() = {};
   }
-  if (lastPipelineLookup.value && lastPipelineLookup.key == key) {
-    if(preparation_stats_enabled())++R.cpuPreparation.pipelineLastHits;
-    return *lastPipelineLookup.value;
+  if (last_pipeline_lookup().value && last_pipeline_lookup().key == key) {
+    if(preparation_stats_enabled())++draw_counters().cpuPreparation.pipelineLastHits;
+    return *last_pipeline_lookup().value;
   }
   const bool useLookaside = pipeline_lookaside_enabled();
   if (useLookaside)
-    if (auto* value = pipelineLookaside.find(key, R.device)) {
-      if(preparation_stats_enabled())++R.cpuPreparation.pipelineLookasideHits;
-      lastPipelineLookup = {key, R.device, value};
+    if (auto* value = pipeline_lookaside().find(key, R.device)) {
+      if(preparation_stats_enabled())++draw_counters().cpuPreparation.pipelineLookasideHits;
+      last_pipeline_lookup() = {key, R.device, value};
       return *value;
     }
   auto remember = [&](Pipeline& value) -> Pipeline& {
     render_objects::set_pipelines(pipelines.size());  // crash logs, performance report
-    lastPipelineLookup = {key, R.device, &value};
-    if (useLookaside) pipelineLookaside.remember(lastPipelineLookup);
+    last_pipeline_lookup() = {key, R.device, &value};
+    if (useLookaside) pipeline_lookaside().remember(last_pipeline_lookup());
     return value;
   };
-  if(preparation_stats_enabled())++R.cpuPreparation.pipelineMapLookups;
+  if(preparation_stats_enabled())++draw_counters().cpuPreparation.pipelineMapLookups;
   if (auto it = pipelines.find(key); it != pipelines.end())
     return remember(it->second);
+  static const bool recordOnly = [] { const char* e = getenv("WWHD_DSWEEP_RECORD_ONLY"); return e && *e == '1'; }();
+  if (variant.background) {
+    ++g_backgroundRequests;
+    // never on the render thread: without the async compiler, in the setup's preparation or its
+    // record-only sweep there is no background lane, and a full lane is not waited for
+    if (g_recipeSink || recordOnly || !async_pipeline_enabled() || !pipeline_background_has_room()) {
+      ++g_backgroundDeclined;
+      return declined_pipeline();
+    }
+  }
   Pipeline p;
   vk::Shader *shaders[] = {vs, ps};
   uint32_t uniformBindings = 0;
@@ -1299,9 +1410,9 @@ Pipeline &pipeline(const uint32_t *r, vk::Shader *vs, vk::Shader *ps,
   std::array<VkPipelineColorBlendAttachmentState, 8> cb{};
   for (uint32_t i = 0; i < ncolor; i++) {
     auto &b = cb[i];
-    b.colorWriteMask = (r[REGADDR::CB_TARGET_MASK] >> (4 * i)) & 15;
+    b.colorWriteMask = ((r[REGADDR::CB_TARGET_MASK] & ~clearMask) >> (4 * i)) & 15;
     b.blendEnable = colors[i] && colors[i]->fmt.kind == FormatInfo::FLOAT &&
-                    ((r[REGADDR::CB_COLOR_CONTROL] >> (8 + i)) & 1);
+                    ((r[REGADDR::CB_COLOR_CONTROL] >> (8 + i)) & 1) && !((clearMask >> (4 * i)) & 15);
     LATTE_CB_BLENDN_CONTROL raw;
     std::memcpy(&raw, r + REGADDR::CB_BLEND0_CONTROL + i, 4);
     b.srcColorBlendFactor =
@@ -1444,7 +1555,9 @@ Pipeline &pipeline(const uint32_t *r, vk::Shader *vs, vk::Shader *ps,
     for (uint8_t byte : recipeKey) std::fprintf(keyDump, "%02x", byte);
     std::fputc('\n', keyDump); std::fflush(keyDump);
   };
-  if (!g_recipeSink && !covSlot) {
+  if (variant.background) {
+    // (not a template miss: masked variants are never recorded)
+  } else if (!g_recipeSink && !covSlot) {
     ++R.pipelineKeysNew;
     const bool known = pipeline_recipe_known(recipeKey);
     R.pipelineKeysKnown += known;
@@ -1469,7 +1582,7 @@ Pipeline &pipeline(const uint32_t *r, vk::Shader *vs, vk::Shader *ps,
     none = Pipeline{};
     return none;
   }
-  if (!covSlot && !recipeSpirv[0].empty() && !recipeSpirv[1].empty() &&
+  if (!covSlot && !variant.background && !recipeSpirv[0].empty() && !recipeSpirv[1].empty() &&
       take_warm_pipeline(recipeKey, recipeSpirv, descriptorBindings, p.dynamicUniforms, pipelineState, warmed)) {
     for (auto module : modules) if (module) vkDestroyShaderModule(R.device, module, nullptr);
     vkDestroyPipelineLayout(R.device, p.layout, nullptr);
@@ -1482,10 +1595,9 @@ Pipeline &pipeline(const uint32_t *r, vk::Shader *vs, vk::Shader *ps,
     }
     return remember(pipelines.emplace(key, std::move(p)).first->second);
   }
-  pipeline_groups::note_created();
+  if (!variant.background) pipeline_groups::note_created();
   // the setup's model sweep, record only (WWHD_DSWEEP_RECORD_ONLY=1): the recipe is recorded as when the pipeline is
   // made, but the driver never compiles it; its draws are left out (nobody sees the hidden sweep)
-  static const bool recordOnly = [] { const char* e = getenv("WWHD_DSWEEP_RECORD_ONLY"); return e && *e == '1'; }();
   if (recordOnly && !covSlot) {
     for (size_t i = 0; i < shaderBinaries.size(); ++i)
       if (recipeSpirv[i].empty() && shaderBinaries[i]) recipeSpirv[i] = vk::shader_binary_words_exact(shaderBinaries[i], R.frame);
@@ -1514,9 +1626,11 @@ Pipeline &pipeline(const uint32_t *r, vk::Shader *vs, vk::Shader *ps,
     recipe->descriptors = std::move(descriptorBindings);
     recipe->dynamicUniforms = p.dynamicUniforms;
     recipe->state = std::make_unique<GraphicsPipelineState>(std::move(pipelineState));
-    for (const uint32_t group : pipeline_groups::sweeping_all()) recipe->add_group(group);
+    if (!variant.background)
+      for (const uint32_t group : pipeline_groups::sweeping_all()) recipe->add_group(group);
     pending->recipe = std::move(recipe);
-    pending->keepRecipe = !covSlot;
+    pending->keepRecipe = !covSlot && !variant.background;
+    pending->background = variant.background;
     // The owner waits for its ticket before destroying modules or itself.
     // Capturing a shared owner here would form an owner/ticket/job cycle.
     pending->shaders[0]=vs; pending->shaders[1]=ps;
@@ -1534,9 +1648,24 @@ Pipeline &pipeline(const uint32_t *r, vk::Shader *vs, vk::Shader *ps,
         owner->recipe->state->set_stage_module(i,owner->modules[i]);
       }
     };
+    if (variant.background) {
+      pending->ticket = begin_pipeline_background(*pending->recipe->state, R.frame,
+          PipelineKeyHash{}(key), "masked_pipeline", prepare);
+      if (!pending->ticket) {  // the lane filled up after all: nothing compiled here, nothing stored
+        ++g_backgroundDeclined;
+        pending.reset();  // (no modules yet: they are made by prepare, on the worker)
+        vkDestroyPipelineLayout(R.device, p.layout, nullptr);
+        for (auto set : p.sets) vkDestroyDescriptorSetLayout(R.device, set, nullptr);
+        return declined_pipeline();
+      }
+      ++g_backgroundAdmitted;
+      p.pendingCompile = std::move(pending);
+      return remember(pipelines.emplace(key, std::move(p)).first->second);
+    }
     pending->ticket = begin_pipeline_async(*pending->recipe->state, R.frame,
         PipelineKeyHash{}(key), "guest_pipeline", prepare);
     if (!pending->ticket) {
+      ++g_pipelineSyncCompiles;
       // Capacity pressure always completes this draw exactly. No new snapshot
       // is retained and no silently omitted draw is introduced by admission.
       deferred_commands().finish_exact();
@@ -1554,6 +1683,7 @@ Pipeline &pipeline(const uint32_t *r, vk::Shader *vs, vk::Shader *ps,
     } else p.pendingCompile = std::move(pending);
     return remember(pipelines.emplace(key, std::move(p)).first->second);
   } else {
+    ++g_pipelineSyncCompiles;
     result = vkCreateGraphicsPipelines(R.device, R.pipelineCache, 1, pipelineState.get(), nullptr, &p.pipeline);
   }
   const bool recordRecipe = result == VK_SUCCESS && !covSlot;
@@ -1604,12 +1734,13 @@ struct SamplerMemo {
     value = nextValue;
   }
 };
-SamplerMemo samplerMemo;
+DRAW_THREAD_VAR(sampler_memo, SamplerMemo)
 // what samplers of hand-drawn mip textures add to their LOD bias in the draw being prepared: log2 of its targets'
 // internal resolution scale (gfx/artistic_mips.h; set by draw() before its stages are bound)
-float g_artisticBias = 0;
+DRAW_THREAD_VAR(artistic_bias, float)
 VkSampler sampler(const uint32_t *words, bool compare, bool integer, bool allowAniso, bool linearSupported,
                   float extraBias = 0) {
+  draw_locks::Guard locked(draw_locks::kSamplers);  // (draw threads: a shared cache)
   const bool nearestOnly = sampler_nearest_only(integer, compare, linearSupported);
   static const bool memo = [] {
     const char* e = std::getenv("WWHD_VK_SAMPLER_MEMO");
@@ -1617,14 +1748,14 @@ VkSampler sampler(const uint32_t *words, bool compare, bool integer, bool allowA
   }();
   const bool forceAniso = allowAniso && aniso_enabled();
   const bool stats = preparation_stats_enabled();
-  if (stats) ++R.cpuPreparation.samplerRequests;
-  if (memo && extraBias == 0 && samplerMemo.matches(R.device, words, compare, integer, forceAniso, nearestOnly)) {
-    if (stats) ++R.cpuPreparation.samplerMemoHits;
-    return samplerMemo.value;
+  if (stats) ++draw_counters().cpuPreparation.samplerRequests;
+  if (memo && extraBias == 0 && sampler_memo().matches(R.device, words, compare, integer, forceAniso, nearestOnly)) {
+    if (stats) ++draw_counters().cpuPreparation.samplerMemoHits;
+    return sampler_memo().value;
   }
-  if (stats) ++R.cpuPreparation.samplerMapLookups;
+  if (stats) ++draw_counters().cpuPreparation.samplerMapLookups;
   auto remember = [&](VkSampler value) {
-    if (memo && extraBias == 0) samplerMemo.remember(R.device, words, compare, integer, forceAniso, nearestOnly, value);
+    if (memo && extraBias == 0) sampler_memo().remember(R.device, words, compare, integer, forceAniso, nearestOnly, value);
     return value;
   };
   std::string key(reinterpret_cast<const char *>(words), 12);
@@ -2188,10 +2319,25 @@ VkImageView feedback_view(Surface *source, const uint32_t *textureWords,
 // also run the full resolution, compare shaders, targets, pipeline and texture/sampler bindings,
 // count and log mismatches (the draw then uses the full result). Statistics every 120 frames
 // only with WWHD_VK_STATS or verification: synchronous console writes can stall rendering.
+// WWHD_VK_FASTPATH_ORACLE=1: on every draw that registers kept from continuing, compare what the full
+// resolution gives with the state it could not continue, by exact combination of changed groups
+// ([vulkan fastpath oracle] lines with the statistics). WWHD_VK_PROF_SPLIT=1: the render profiler
+// also reports its draw phases for continued and register-broken full draws apart.
+// WWHD_VK_FASTPATH_PARTIAL=1 (off by default): partial continuation. A draw that registers kept from
+// continuing resolves its fetch/vertex/pixel shaders as a full draw does; when they are the state's
+// own, it reuses the state's render targets, pipeline and each stage's texture/sampler bindings
+// whose inputs did not change (gx2/state_groups.h kSgPartial*Mask, from the register groups changed
+// since the state was recorded) and resolves the rest; any other difference (another frame, surface
+// epoch, primitive, settings, an "other" register group) resolves in full. Reused textures still go
+// through upload_surface first, and a stage is reused only while the surface epoch is the state's.
+// The draw records its state as a full one does. With WWHD_VK_FASTPATH_VERIFY=N, every Nth partial
+// draw also runs the full resolution against everything it recorded (a mismatch is logged and ends
+// the continuation; that draw has already used the state).
 struct FastPathConfig {
   bool on = false;
   bool stats = false;
   uint32_t verifyEvery = 0;
+  bool oracle = false, profSplit = false, partial = false;
 };
 const FastPathConfig& fastpath_config() {
   static const FastPathConfig config = [] {
@@ -2200,8 +2346,15 @@ const FastPathConfig& fastpath_config() {
     const char* e = std::getenv("WWHD_VK_FASTPATH");
     c.on = e ? std::atoi(e) != 0 : true;
     if (!c.on) c.verifyEvery = 0;
-    c.stats = preparation_stats_enabled() || c.verifyEvery;
-    LOG("[vulkan] continued-draw fast path %s%s", c.on ? "on" : "off (WWHD_VK_FASTPATH=0)", c.verifyEvery ? " (verify mode)" : "");
+    const char* o = std::getenv("WWHD_VK_FASTPATH_ORACLE");
+    c.oracle = c.on && o && std::atoi(o) != 0;
+    const char* ps = std::getenv("WWHD_VK_PROF_SPLIT");
+    c.profSplit = c.on && ps && std::atoi(ps) != 0;
+    const char* pa = std::getenv("WWHD_VK_FASTPATH_PARTIAL");
+    c.partial = c.on && pa && std::atoi(pa) != 0;
+    c.stats = preparation_stats_enabled() || c.verifyEvery || c.oracle;
+    LOG("[vulkan] continued-draw fast path %s%s%s%s%s", c.on ? "on" : "off (WWHD_VK_FASTPATH=0)", c.verifyEvery ? " (verify mode)" : "",
+        c.oracle ? " (oracle)" : "", c.profSplit ? " (profiler split)" : "", c.partial ? " (partial continuation)" : "");
     return c;
   }();
   return config;
@@ -2257,9 +2410,18 @@ struct ContinuedDraw {
   uint32_t scissorBR = 0;  // PA_SC_GENERIC_SCISSOR_BR that targets.activeColors was resolved with
   Pipeline* pipeline = nullptr;
   ContinuedStage stages[2];
+  // pass subset (pass_reuse.h): the colour slots taken over from the open pass, and the colours the
+  // pipeline was made for; targets stays the draw's own
+  uint32_t subsetAbsent = 0;
+  std::array<Surface*, 8> subsetColors{};
+  Pipeline* ownPipeline = nullptr;  // the draw's own pipeline (pipeline: its masked variant, with a subset)
 };
 // Stereo: each eye's command stream continues its own previous draw (stereo.h).
-std::array<ContinuedDraw, 2> continuedEyes;
+DRAW_THREAD_VAR(continued_eyes, std::array<ContinuedDraw, 2>)  // per thread: each records its own stream
+// WWHD_VK_FASTPATH_PARTIAL: per eye, the register groups changed since the eye's state was recorded.
+// Every draw's take_dirty_groups goes to both eyes (they share the register stream) before any early
+// return, so neither a culled or empty draw nor eye 0 taking the changes loses a group.
+DRAW_THREAD_VAR(partial_groups, std::array<uint32_t, 2>)
 // Stereo: eye 1 draws the same guest operation right after eye 0 (draw_stereo), with the same
 // registers, so it takes eye 0's fetch, vertex and pixel shaders instead of looking them up again.
 // When eye 0's draw completed in the same submission, eye 1 also replays its index and vertex
@@ -2313,12 +2475,119 @@ const StereoShaders* backdropShadersIn = nullptr; // exact original draw, no gue
 const StereoShaders* stereoShadersIn = nullptr;  // eye 1's draw reuses
 struct ContinuedStats {
   uint64_t lastFrame = 0, draws = 0, verified = 0, mismatches = 0, totalMismatches = 0, totalVerified = 0;
+  // WWHD_VK_FASTPATH_PARTIAL: register draws that could continue in part, those with the state's
+  // shaders, and of those the pieces reused
+  uint64_t partialCandidates = 0, partial = 0, partialTargets = 0, partialPipeline = 0;
+  std::array<uint64_t, 2> partialStages{};
   std::array<uint64_t, kReasons> reasons{};
   std::array<uint64_t, gx2::kSgCount> groups{};  // register groups that ended a continuation
   std::array<uint64_t, 8> mismatchKinds{};
 } continuedStats;
 const char* const mismatchKindNames[8] = {"fetch shader", "vertex shader", "pixel shader", "targets",
                                           "pipeline", "texture count", "texture binding", "topology"};
+// WWHD_VK_FASTPATH_ORACLE (fastpath_config): per draw the fast path resolves in full for changed
+// registers (kRegisters), which parts of the state it could not continue the full resolution gives
+// again. Groups are accumulated per eye from every draw's take_dirty_groups (both eyes: they share
+// the register stream), so draws that return early (culled, empty) or that eye 0 took lose none.
+// "ps only by alpha test": fs and vs are the same, ps is not, and of the pixel shader key words
+// (oracle_ps_key) only SX_ALPHA_TEST_CONTROL differs.
+constexpr uint32_t kOracleKeyWords = 1 + 1 + 32 + 10 + 1 + 1 + 2 + 32 + 3 + 4 + 6 + 3 + 2 + 8 +
+                                     2 * LATTE_NUM_MAX_TEX_UNITS + 3 * LATTE_NUM_MAX_TEX_UNITS;
+using OracleKey = std::array<uint32_t, kOracleKeyWords>;
+// the words of the pixel shader key before its narrowing (shaders.cpp legacy_state_hash) and the
+// program address; word 0 is SX_ALPHA_TEST_CONTROL
+void oracle_ps_key(const uint32_t* r, OracleKey& k) {
+  uint32_t n = 0;
+  auto put = [&](uint32_t first, uint32_t count) { for (uint32_t i = 0; i < count; ++i) k[n++] = r[first + i]; };
+  put(REGADDR::SX_ALPHA_TEST_CONTROL, 1);
+  put(mmSQ_PGM_START_PS, 1);
+  put(mmSQ_VTX_SEMANTIC_0, 32); put(mmSPI_VS_OUT_ID_0, 10); put(mmSPI_VS_OUT_CONFIG, 1); put(mmPA_CL_VS_OUT_CNTL, 1);
+  put(mmSPI_PS_IN_CONTROL_0, 2); put(mmSPI_PS_INPUT_CNTL_0, 32);
+  k[n++] = r[REGADDR::VGT_PRIMITIVE_TYPE] & 0x3F;
+  k[n++] = r[mmSPI_INTERP_CONTROL_0] & (1u << 1);
+  k[n++] = r[mmVGT_STRMOUT_EN];
+  for (uint32_t b = 0; b < 4; ++b) k[n++] = r[mmVGT_STRMOUT_EN] ? r[mmVGT_STRMOUT_VTX_STRIDE_0 + b * 4] : 0;
+  put(REGADDR::VGT_GS_MODE, 1); put(REGADDR::SQ_CONFIG, 1); put(mmCB_SHADER_MASK, 1);
+  put(mmCB_SHADER_CONTROL, 1); put(mmDB_SHADER_CONTROL, 1); put(mmSPI_INPUT_Z, 1);
+  k[n++] = r[REGADDR::PA_CL_VTE_CNTL] & 0x3F;
+  k[n++] = r[REGADDR::PA_CL_CLIP_CNTL] & ((1u << 19) | (1u << 27));
+  k[n++] = r[REGADDR::DB_DEPTH_CONTROL] & 0x83;
+  put(REGADDR::CB_COLOR_CONTROL, 1); put(REGADDR::CB_TARGET_MASK, 1);
+  put(mmCB_COLOR0_INFO, 8);
+  for (uint32_t t = 0; t < LATTE_NUM_MAX_TEX_UNITS; ++t) {
+    const uint32_t* w = r + REGADDR::SQ_TEX_RESOURCE_WORD0_N_PS + t * 7;
+    k[n++] = (w[0] & 7) | (w[4] & 0x300);
+    k[n++] = w[1] & 0x3F00000;
+  }
+  for (uint32_t t = 0; t < LATTE_NUM_MAX_TEX_UNITS * 3; ++t) k[n++] = r[REGADDR::SQ_TEX_SAMPLER_WORD0_0 + t * 3] & 0xF8000000;
+}
+struct OracleCounts {
+  uint64_t draws = 0, fs = 0, vs = 0, ps = 0, shaders = 0, targets = 0, pipeline = 0, vsTextures = 0, psTextures = 0,
+           all = 0, psOnly = 0, psAlphaOnly = 0, psKeyEqual = 0;
+};
+struct FastPathOracle {
+  std::array<uint32_t, 2> groups{};    // per eye: groups changed since the eye's last fast-path draw
+  std::array<ContinuedDraw, 2> saved;  // per eye: the state a kRegisters draw could not continue
+  std::array<OracleKey, 2> psKey{};    // per eye: oracle_ps_key of the recorded state
+  std::unordered_map<uint32_t, OracleCounts> combos;  // by exact combination of breaking groups
+} oracle;
+bool same_stage_textures(const ContinuedStage& a, const ContinuedStage& b) {
+  if (a.count != b.count) return false;
+  for (uint32_t i = 0; i < a.count; ++i) {
+    const auto &x = a.textures[i], &y = b.textures[i];
+    if (x.unit != y.unit || x.binding != y.binding || x.surface != y.surface || x.view != y.view || x.sampler != y.sampler)
+      return false;
+  }
+  return true;
+}
+// o: the state the draw could not continue; n: what the full resolution recorded
+void oracle_count(uint32_t combo, const ContinuedDraw& o, const ContinuedDraw& n, const OracleKey& oKey, const OracleKey& nKey) {
+  auto& e = oracle.combos[combo];
+  const bool fs = o.fs == n.fs && o.fsKey == n.fsKey, vs = o.vs == n.vs, ps = o.ps == n.ps;
+  const bool targets = n.targets.same(o.targets), pipeline = o.pipeline == n.pipeline;
+  const bool vsTextures = same_stage_textures(o.stages[0], n.stages[0]), psTextures = same_stage_textures(o.stages[1], n.stages[1]);
+  ++e.draws;
+  e.fs += fs; e.vs += vs; e.ps += ps; e.shaders += fs && vs && ps;
+  e.targets += targets; e.pipeline += pipeline; e.vsTextures += vsTextures; e.psTextures += psTextures;
+  e.all += fs && vs && ps && targets && pipeline && vsTextures && psTextures;
+  if (fs && vs && !ps) {
+    ++e.psOnly;
+    const bool restEqual = std::equal(oKey.begin() + 1, oKey.end(), nKey.begin() + 1);
+    e.psAlphaOnly += restEqual && oKey[0] != nKey[0];
+    e.psKeyEqual += restEqual && oKey[0] == nKey[0];
+  }
+}
+void report_oracle(double frames) {
+  if (oracle.combos.empty()) return;
+  std::vector<std::pair<uint32_t, OracleCounts>> v(oracle.combos.begin(), oracle.combos.end());
+  oracle.combos.clear();
+  std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second.draws > b.second.draws; });
+  OracleCounts t;
+  for (const auto& [combo, e] : v) {
+    t.draws += e.draws; t.fs += e.fs; t.vs += e.vs; t.ps += e.ps; t.shaders += e.shaders; t.targets += e.targets;
+    t.pipeline += e.pipeline; t.vsTextures += e.vsTextures; t.psTextures += e.psTextures; t.all += e.all;
+    t.psOnly += e.psOnly; t.psAlphaOnly += e.psAlphaOnly; t.psKeyEqual += e.psKeyEqual;
+  }
+  auto pct = [](uint64_t a, uint64_t n) { return n ? 100.0 * a / n : 0.0; };
+  LOG("[vulkan fastpath oracle] frame %llu: %.1f register draws/frame checked; same: fetch %.1f%% vs %.1f%% ps %.1f%% "
+      "fs+vs+ps %.1f%% targets %.1f%% pipeline %.1f%% vs textures %.1f%% ps textures %.1f%% all %.1f%%; only ps "
+      "differs %.1f%%, of those by alpha test only %.1f%%, with equal key words %.1f%%",
+      (unsigned long long)R.frame, t.draws / frames, pct(t.fs, t.draws), pct(t.vs, t.draws), pct(t.ps, t.draws),
+      pct(t.shaders, t.draws), pct(t.targets, t.draws), pct(t.pipeline, t.draws), pct(t.vsTextures, t.draws),
+      pct(t.psTextures, t.draws), pct(t.all, t.draws), pct(t.psOnly, t.draws), pct(t.psAlphaOnly, t.psOnly),
+      pct(t.psKeyEqual, t.psOnly));
+  for (size_t i = 0; i < v.size() && i < 12; ++i) {
+    const auto& [combo, e] = v[i];
+    std::string name;
+    for (int g = 0; g < gx2::kSgCount; ++g)
+      if (combo >> g & 1) name += (name.empty() ? "" : "+") + std::string(gx2::state_group_name(g));
+    LOG("[vulkan fastpath oracle]   %s: %.1f/frame (%.1f%%); same fs+vs+ps %.0f%% targets %.0f%% pipeline %.0f%% "
+        "vs textures %.0f%% ps textures %.0f%% all %.0f%%; only ps differs %.0f%%, of those by alpha test only %.0f%%",
+        name.empty() ? "none" : name.c_str(), e.draws / frames, pct(e.draws, t.draws), pct(e.shaders, e.draws),
+        pct(e.targets, e.draws), pct(e.pipeline, e.draws), pct(e.vsTextures, e.draws), pct(e.psTextures, e.draws),
+        pct(e.all, e.draws), pct(e.psOnly, e.draws), pct(e.psAlphaOnly, e.psOnly));
+  }
+}
 void report_continued_stats() {
   auto& st = continuedStats;
   if (R.frame < st.lastFrame + 120) return;
@@ -2334,12 +2603,21 @@ void report_continued_stats() {
       for (int g = 0; g < gx2::kSgCount && k < int(sizeof buf); ++g)
         if (st.groups[g]) k += std::snprintf(buf + k, sizeof buf - k, " %s %.0f", gx2::state_group_name(g), st.groups[g] / frames);
     }
+    if (fastpath_config().partial && k < int(sizeof buf)) {
+      auto pct = [&](uint64_t a) { return st.partial ? 100.0 * a / st.partial : 0.0; };
+      k += std::snprintf(buf + k, sizeof buf - k,
+                         "; partial: %.1f/frame of %.1f candidates (reused targets %.0f%% pipeline %.0f%% "
+                         "vs textures %.0f%% ps textures %.0f%%)",
+                         st.partial / frames, st.partialCandidates / frames, pct(st.partialTargets),
+                         pct(st.partialPipeline), pct(st.partialStages[0]), pct(st.partialStages[1]));
+    }
     if (fastpath_config().verifyEvery && k < int(sizeof buf))
       k += std::snprintf(buf + k, sizeof buf - k, "; verify: %llu checked, %llu mismatches (total %llu of %llu)",
                          (unsigned long long)st.verified, (unsigned long long)st.mismatches,
                          (unsigned long long)st.totalMismatches, (unsigned long long)st.totalVerified);
     LOG("%s", buf);
   }
+  if (fastpath_config().oracle) report_oracle(frames);
   const uint64_t totalMismatches = st.totalMismatches, totalVerified = st.totalVerified;
   const auto kinds = st.mismatchKinds;
   st = {};
@@ -2423,6 +2701,7 @@ bool resolve_targets(const uint32_t* r, vk::Shader* ps, DrawTargets& t) {
     depth = nullptr;
   return true;
 }
+#define PASS_TRUSTED_TARGETS(r, ps, t) resolve_targets(r, ps, t)
 // Eye 1's geometry replay still needs its own attachments, but consecutive draws do
 // not need to resolve the same attachment registers again. This cache only owns
 // lookup results; uploads and transitions below remain in command order.
@@ -2433,7 +2712,7 @@ bool resolve_replay_targets(const uint32_t* r, vk::Shader* ps, DrawTargets& targ
     vk::Shader* shader = nullptr;
     DrawTargets targets;
   };
-  static Cached cache;
+  DRAW_THREAD_STATIC(cache, Cached);
   if (cache.frame == R.frame && cache.version == gx2::g_full_state_version &&
       cache.epoch == g_surface_epoch && cache.eyeSize == stereo_eye_size_generation() && cache.shader == ps) {
     // the scissor does not bump the version but selects the active colour buffers (continued_reason)
@@ -2472,7 +2751,7 @@ Surface* resolve_texture(const uint32_t* r, vk::Shader* sh, uint32_t unit, bool*
   // register copy, so the view matches.
   static const bool sweep = getenv("WWHD_DSWEEP") && *getenv("WWHD_DSWEEP");
   struct StandIn { Surface* surface = nullptr; uint32_t words[7] = {}; };
-  static StandIn standIn[2];
+  DRAW_THREAD_STATIC(standIn, std::array<StandIn, 2>);
   const bool depthCompare = sh->dec->textureUsesDepthCompare[unit];
   uint32_t* words = const_cast<uint32_t*>(r + texbase + unit * 7);
   if (!s && sweep && standIn[depthCompare].surface) {
@@ -2526,8 +2805,176 @@ VkSampler resolve_sampler(const uint32_t* r, vk::Shader* sh, uint32_t unit, cons
   return sampler(samplerWords, sh->dec->textureUsesDepthCompare[unit],
                  s->fmt.kind != FormatInfo::FLOAT,
                  !s->gpuWritten && s->mips > 1 && !s->artisticMips, s->linearFiltering,
-                 s->artisticMips && R.samplerMipLodBias ? g_artisticBias : 0.0f);
+                 s->artisticMips && R.samplerMipLodBias ? artistic_bias() : 0.0f);
 }
+// ------------------------------------------------------------- textures ready before the pass
+// From Nycolazs/WindWakerHD-Android-Plus 4595260 / fc5ddee via GreenNaugahyde/ZeldaWWHDRecompAndroid
+// v0.9.9 (db65d60), MPL-2.0 (pass_reuse.h (b)). A sampled texture's transition that ends the open pass
+// (a layout change or barrier) is remembered for that pass; the next time the pass begins, the texture
+// is made ready first (prefetch_pass_reads). Nothing else writes it while the pass is open (it isn't an
+// attachment; copies and uploads end passes themselves), so the early barrier is the same one the draw
+// would record; a guess that doesn't come true costs one barrier. Off with stereo (per-eye passes and
+// textures held by eye 1, stereo.h). WWHD_PASS_PREFETCH=0: off.
+DRAW_THREAD_VAR(pass_reads, pass_reuse::PassReadTable)  // per thread: the reads of its own passes
+bool pass_trace_enabled() {  // WWHD_VK_TRACE_PASSES=1 (trace_pass): also the reads that end a pass
+  static const bool on = [] { const char* e = getenv("WWHD_VK_TRACE_PASSES"); return e && *e == '1'; }();
+  return on;
+}
+uint64_t pass_read_signature(const std::array<Surface*, 8>& colors, const Surface* depth, uint32_t width,
+                             uint32_t height) {
+  std::array<uint32_t, 8> keys{};
+  for (int i = 0; i < 8; i++)
+    if (colors[i]) keys[i] = pass_reuse::color_key(colors[i]->addr, colors[i]->format);
+  return pass_reuse::signature(keys, depth ? depth->addr : 0, width, height);
+}
+// the surface a texture was found as (not a private copy: feedback, mip chain, AO)
+bool primary_surface(const Surface* s) {
+  if (!s || !s->addr) return false;
+  auto range = R.surfaces.equal_range(s->addr);
+  for (auto it = range.first; it != range.second; ++it)
+    if (it->second.get() == s) return true;
+  return false;
+}
+bool pass_attachment(const Surface* s) {
+  if (s == pass_state().depth) return true;
+  for (auto* c : pass_state().colors)
+    if (c == s) return true;
+  return false;
+}
+// a draw samples s (bind_stage): its shader-read transition, which may end the open pass
+void sample_transition(Surface* s, VkPipelineStageFlags stages) {
+  if (!pass_reuse::prefetch_on() || !pass_state().rendering || !pass_state().tracked || stereo::frame.mode != stereo::Off) {
+    transition_image(s, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, stages, VK_ACCESS_SHADER_READ_BIT);
+    return;
+  }
+  const bool readied = s->passReadyFor && s->passReadyFor == R.renderPassCount;
+  transition_image(s, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, stages, VK_ACCESS_SHADER_READ_BIT);
+  if (!pass_state().rendering) {
+    // the transition ended the pass (pass_state() still describes it): ready before it next time
+    if (pass_attachment(s) || !primary_surface(s)) return;
+    pass_reads().note(pass_read_signature(pass_state().colors, pass_state().depth, pass_state().width, pass_state().height),
+                   {s->addr, s->width, s->height, s->format}, stages, R.frame);
+    ++R.passSplitsSeen;
+    if (pass_trace_enabled())
+      LOG("[vulkan pass] texture %08X %ux%u fmt %u first read inside pass %llu (ended it): ready before it next time",
+          s->addr, s->width, s->height, s->format, (unsigned long long)R.renderPassCount);
+  } else if (readied) {
+    // made ready before this pass and read in it: the guess came true, keep it
+    s->passReadyFor = 0;
+    pass_reads().note(pass_read_signature(pass_state().colors, pass_state().depth, pass_state().width, pass_state().height),
+                   {s->addr, s->width, s->height, s->format}, stages, R.frame);
+    ++R.passPrefetchUsed;
+  }
+}
+// the pass about to begin (draw, after end_encoder): the textures it read last time, made ready now
+void prefetch_pass_reads(const std::array<Surface*, 8>& colors, Surface* depth, uint32_t width, uint32_t height) {
+  if (pass_reads().empty()) return;
+  const uint64_t serial = R.renderPassCount + 1;  // the pass's number once begun
+  pass_reads().begin(pass_read_signature(colors, depth, width, height), R.frame, [&](const pass_reuse::PassRead& pr) {
+    auto range = R.surfaces.equal_range(pr.tex.addr);
+    for (auto it = range.first; it != range.second; ++it) {
+      Surface* s = it->second.get();
+      if (s->width != pr.tex.width || s->height != pr.tex.height || s->format != pr.tex.format) continue;
+      if (!s->image || s->evicted || s->layout == VK_IMAGE_LAYOUT_UNDEFINED || s == depth) continue;
+      bool attached = false;
+      for (auto* c : colors) attached |= c == s;
+      if (attached) continue;
+      if (!narrow_barriers() && s->layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) continue;  // ready
+      // counted (and marked) only when a barrier was actually recorded
+      if (!transition_image(s, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, pr.stages, VK_ACCESS_SHADER_READ_BIT)) continue;
+      s->passReadyFor = serial;
+      ++R.passPrefetched;
+    }
+  });
+}
+// ------------------------------------------------------------------------------------- pass subset
+// From Nycolazs/WindWakerHD-Android-Plus 4595260 / fc5ddee via GreenNaugahyde/ZeldaWWHDRecompAndroid
+// v0.9.9 (db65d60), MPL-2.0 (pass_reuse.h (a)). A draw that binds a subset of the open pass's colour
+// targets (the game switches between colour only and colour + a second target) takes the pass's other
+// targets with their writes masked (pipeline(): CB_TARGET_MASK nibble 0, no blending), so the reuse
+// test below keeps the pass. Not when the draw samples one of those targets (it would need the pass
+// ended), with stereo (per-eye passes and eye 1's pipeline replay) or in the AO replay.
+// Returns the slots taken over (targets updated); 0: none. WWHD_PASS_SUBSET=0: off.
+uint32_t take_pass_subset(const uint32_t* r, const vk::Shader* vs, const vk::Shader* ps, DrawTargets& t) {
+  // the cheap comparison first (target identities); texture registers only for a candidate
+  pass_reuse::Targets pass, draw;
+  for (int i = 0; i < 8; i++) {
+    Surface* c = pass_state().colors[i];
+    pass.colors[i] = c;
+    pass.slices[i] = pass_state().slices[i];
+    pass.addr[i] = c ? c->addr : 0;
+    draw.colors[i] = t.colors[i];
+    draw.slices[i] = t.slices[i];
+  }
+  pass.depth = pass_state().depth;
+  pass.depthSlice = pass_state().depthSlice;
+  pass.width = pass_state().width;
+  pass.height = pass_state().height;
+  draw.depth = t.depth;
+  draw.depthSlice = t.depthSlice;
+  draw.width = t.width;
+  draw.height = t.height;
+  const uint32_t absent = pass_reuse::subset_candidates(pass, draw);
+  if (!absent) return 0;
+  for (int i = 1; i < 8; i++)
+    if ((absent >> i) & 1) {
+      const Surface* c = pass_state().colors[i];
+      if (c->layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) return 0;
+      pass.bytes[i] = pass_reuse::target_bytes(c->dataSize, c->pitch, c->height, c->slices, c->fmt.bytesPerBlock);
+      pass.mipAddr[i] = c->mips > 1 ? c->mipAddr : 0;
+    }
+  // the base and mip base addresses (SQ_TEX_RESOURCE_WORD2/3) of the textures both stages sample
+  uint32_t sampled[4 * LATTE_NUM_MAX_TEX_UNITS];
+  size_t count = 0;
+  for (const vk::Shader* sh : {vs, ps}) {
+    if (!sh->dec) return 0;
+    const uint32_t texbase = sh->vertex ? REGADDR::SQ_TEX_RESOURCE_WORD0_N_VS : REGADDR::SQ_TEX_RESOURCE_WORD0_N_PS;
+    for (int i = 0; i < sh->dec->textureUnitListCount; i++) {
+      const uint32_t unit = sh->dec->textureUnitList[i];
+      if (unit >= LATTE_NUM_MAX_TEX_UNITS || count + 2 > std::size(sampled)) return 0;
+      sampled[count++] = r[texbase + unit * 7 + 2] << 8;
+      sampled[count++] = r[texbase + unit * 7 + 3] << 8;
+    }
+  }
+  if (pass_reuse::samples_absent(pass, absent, sampled, count)) return 0;
+  for (int i = 0; i < 8; i++)
+    if ((absent >> i) & 1) {
+      t.colors[i] = pass_state().colors[i];
+      t.slices[i] = pass_state().slices[i];
+    }
+  return absent;
+}
+// The masked variant of `own` for the slots `absent` of `colors` (the pass's targets), from own's link
+// when it is the same one as last time (no second key built or looked up), else requested from
+// pipeline() as a background variant. Never compiles or waits on the render thread: nullptr, or a
+// pipeline still compiling, while it is not ready; one finished in the background is taken here.
+Pipeline* masked_variant(Pipeline& own, const uint32_t* r, vk::Shader* vs, vk::Shader* ps, LatteFetchShader* fs,
+                         VkPrimitiveTopology topology, const std::array<Surface*, 8>& colors, Surface* depth,
+                         uint32_t absent) {
+  const uint32_t clear = pass_reuse::clear_mask(absent);
+  std::array<VkFormat, 8> formats{};
+  for (int i = 0; i < 8; i++)
+    if ((absent >> i) & 1) formats[i] = colors[i]->fmt.pixel;
+  auto& link = own.masked;
+  const bool same = link.clearMask == clear && link.formats == formats;
+  Pipeline* v = same ? link.pipeline : nullptr;
+  if (!v) {
+    if (same && link.declinedFrame == R.frame) return nullptr;  // no room this frame: asked again next frame
+    Pipeline& got = pipeline(r, vs, ps, fs, topology, colors, depth, PipelineVariant{.clearMask = clear, .background = true});
+    if (&got == &declined_pipeline_storage()) {
+      link = {clear, formats, nullptr, R.frame};
+      return nullptr;
+    }
+    v = &got;
+    link = {clear, formats, v, ~0ull};
+  }
+  // a compile in the background: taken if it has finished, never waited for
+  if (!v->pipeline && v->pendingCompile && !v->compileError) {
+    try { resolve_pending_pipeline(*v, false); } catch (...) {}
+  }
+  return v;
+}
+#include "batch_draw.h"  // (same-state draw runs, part 1)
 StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
                           VkDescriptorSetLayout layout, bool dynamicUniforms, float sx, float sy,
                           const std::array<Surface *, 8> &colors,
@@ -2600,8 +3047,8 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
     if (size > R.properties.limits.maxUniformBufferRange)
       exception_report::raise("uniform buffer exceeds device range");
     if(preparation_stats_enabled()) {
-      ++R.cpuPreparation.uniformSnapshotCalls;
-      R.cpuPreparation.uniformSnapshotBytes+=size;
+      ++draw_counters().cpuPreparation.uniformSnapshotCalls;
+      draw_counters().cpuPreparation.uniformSnapshotBytes+=size;
     }
     static const bool reuseUniforms = [] {
       const char* value = std::getenv("WWHD_VK_REUSE_UNIFORM_SNAPSHOTS");
@@ -2609,7 +3056,7 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
     }();
     // compares CPU copies of the slots' bytes, not mapped upload memory, unless the upload memory is
     // host-cached (R.uploadReadsDirect; uniform_snapshot.h)
-    static UniformSnapshotCache<UploadSlice, VkDevice> uniformCache;
+    DRAW_THREAD_STATIC(uniformCache, UniformSnapshotCache<UploadSlice, VkDevice>);
     rprof::UploadKind uploads(logicalSlot == 16 ? rprof::kUpUniformVars : rprof::kUpUbo);
     auto fresh = [&](const void* source, size_t length) {
       return snapshot(source, length, R.properties.limits.minUniformBufferOffsetAlignment);
@@ -2626,10 +3073,10 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
         : fresh(bytes, size);
     if (reuseUniforms && preparation_stats_enabled()) {
       const auto& counts = uniformCache.counters;
-      R.cpuPreparation.uniformReuseChecks = counts.checks;
-      R.cpuPreparation.uniformReuseComparisons = counts.comparisons;
-      R.cpuPreparation.uniformReuseHits = counts.hits;
-      R.cpuPreparation.uniformReuseBytes = counts.reusedBytes;
+      draw_counters().cpuPreparation.uniformReuseChecks = counts.checks;
+      draw_counters().cpuPreparation.uniformReuseComparisons = counts.comparisons;
+      draw_counters().cpuPreparation.uniformReuseHits = counts.hits;
+      draw_counters().cpuPreparation.uniformReuseBytes = counts.reusedBytes;
     }
     lastUpload = b;
     if (bufferCount >= bufferInfos.size())
@@ -2673,7 +3120,9 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
     }();
     if (verifyPack) {
       static thread_local std::vector<uint8_t> fresh;
-      static uint64_t checks = 0, mismatches = 0;
+      struct Counts { uint64_t checks = 0, mismatches = 0; };
+      DRAW_THREAD_STATIC(counts, Counts);
+      auto& checks = counts.checks; auto& mismatches = counts.mismatches;
       vk::pack_uniforms_into(r, *sh, fresh, sx, sy, eyeOffset, stereo::frame.convergence);
       ++checks;
       if (fresh != supportUniforms && mismatches++ < 16) {
@@ -2697,11 +3146,11 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
             (unsigned long long)mismatches);
     }
     if(preparation_stats_enabled()) {
-      ++R.cpuPreparation.packCalls;
-      R.cpuPreparation.packBytes+=supportUniforms.size();
+      ++draw_counters().cpuPreparation.packCalls;
+      draw_counters().cpuPreparation.packBytes+=supportUniforms.size();
       if(supportUniforms.capacity()>capacity) {
-        ++R.cpuPreparation.packCapacityGrowths;
-        R.cpuPreparation.packCapacityGrowthBytes+=supportUniforms.capacity()-capacity;
+        ++draw_counters().cpuPreparation.packCapacityGrowths;
+        draw_counters().cpuPreparation.packCapacityGrowthBytes+=supportUniforms.capacity()-capacity;
       }
     }
   }
@@ -2734,8 +3183,17 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
   const uint64_t blocksStarted = rprof::sub_begin();
   uint32_t block =
       sh->vertex ? mmSQ_VTX_UNIFORM_BLOCK_START : mmSQ_PS_UNIFORM_BLOCK_START;
+  // a held run's instanced draw (batch_draw.h): its batched blocks and support block hold every piece's
+  const BatchDraw* batch = sh->vertex ? batch_draw() : nullptr;
+  if (batch && sh != batch->variant) batch = nullptr;
   for (int i = 0; i < 16; i++)
     if (m.uniformBuffersBindingPoint[i] >= 0) {
+      if (batch && (batch->layout->blocks >> i & 1)) [[unlikely]] {
+        DRAW_THREAD_STATIC(pieces, std::vector<uint8_t>);  // (draw threads T1: per thread)
+        batch_gather(*batch, r, uint32_t(i), pieces);
+        uniform(m.uniformBuffersBindingPoint[i], pieces.data(), pieces.size(), size_t(i));
+        continue;
+      }
       uint32_t addr = r[block + i * 7];
       uint32_t size = std::min<uint32_t>(r[block + i * 7 + 1] + 1, 0x10000);
       // a block of a display list: its bytes as submitted (gx2/submitted_uniforms.h), uploaded once
@@ -2755,9 +3213,10 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
         eyeUniform(m.uniformBuffersBindingPoint[i],eyeBlock.data(),size,blockRows);
       } else if (submitted) {
         struct Uploaded { uint32_t size; UploadSlice slice; };
-        static std::unordered_map<uint32_t, Uploaded> uploaded;
-        static uint64_t uploadedFor = 0, uploadedGeneration = 0;
-        static VkDevice uploadedDevice = VK_NULL_HANDLE;
+        struct Memo { std::unordered_map<uint32_t, Uploaded> uploaded; uint64_t uploadedFor = 0, uploadedGeneration = 0; VkDevice uploadedDevice = VK_NULL_HANDLE; };
+        DRAW_THREAD_STATIC(memo, Memo);
+        auto& uploaded = memo.uploaded; auto& uploadedFor = memo.uploadedFor;
+        auto& uploadedGeneration = memo.uploadedGeneration; auto& uploadedDevice = memo.uploadedDevice;
         if (uploadedFor != gx2::submitted_uniforms_id() || uploadedGeneration != R.submissionGeneration ||
             uploadedDevice != R.device) {
           uploaded.clear();
@@ -2791,7 +3250,7 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
     if (s->artisticMips && !R.samplerMipLodBias && biasOffset >= 0 && size_t(biasOffset) + 4 <= supportUniforms.size()) {
       float bias;
       memcpy(&bias, supportUniforms.data() + biasOffset, 4);
-      bias += g_artisticBias;
+      bias += artistic_bias();
       memcpy(supportUniforms.data() + biasOffset, &bias, 4);
     }
     // the half-size light buffer's grid on an upscaled buffer (gfx/area_sample.h)
@@ -2813,13 +3272,12 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
     // continued draw: the previous draw's textures (upload_surface already ran for this draw)
     for (uint32_t i = 0; i < reuse->count; ++i) {
       const auto& t = reuse->textures[i];
-      transition_image(t.surface, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                       narrow_barriers()
-                           ? (sh->vertex ? VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
-                                         : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT)
-                           : (VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
-                              VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT),
-                       VK_ACCESS_SHADER_READ_BIT);
+      sample_transition(t.surface,
+                        narrow_barriers()
+                            ? (sh->vertex ? VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+                                          : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT)
+                            : (VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                               VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT));
       bindTexture(t.unit, t.binding, t.surface, t.view, t.sampler);
       replayTexture(t.surface, t.unit, t.binding, false);  // continued: neither feedback nor AO
     }
@@ -2847,13 +3305,12 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
         aliases ? feedback_view(s, r + texbase + unit * 7, sh->vertex, unit, feedbackProbe)
                 : sampled_texture_view(s, r + texbase + unit * 7);
     if (!aliases)
-      transition_image(s, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                       narrow_barriers()
-                           ? (sh->vertex ? VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
-                                         : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT)
-                           : (VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
-                              VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT),
-                       VK_ACCESS_SHADER_READ_BIT);
+      sample_transition(s,
+                        narrow_barriers()
+                            ? (sh->vertex ? VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+                                          : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT)
+                            : (VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                               VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT));
     VkSampler samplerValue = resolve_sampler(r, sh, unit, s);
     bindTexture(unit, binding, s, sampledView, samplerValue);
     replayTexture(s, unit, binding, aliases || substituted);
@@ -2865,6 +3322,11 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
   rprof::mark(rprof::kTextures);
   if (m.uniformVarsBufferBindingPoint >= 0) {
     const uint64_t uploadStarted = rprof::sub_begin();
+    if (batch && batch->layout->support) [[unlikely]] {
+      DRAW_THREAD_STATIC(pieces, std::vector<uint8_t>);  // (draw threads T1: per thread)
+      batch_support(*batch, r, *sh, supportUniforms, pieces);
+      uniform(m.uniformVarsBufferBindingPoint, pieces.data(), pieces.size(), 16);
+    } else
     uniform(m.uniformVarsBufferBindingPoint, supportUniforms.data(),
             supportUniforms.size(), 16);
     rprof::sub_end(rprof::kSubUniformSupportUpload, uploadStarted);
@@ -2927,33 +3389,44 @@ VkDescriptorSet stage_descriptor_set(bool vertex, VkDescriptorSetLayout layout,
   VkDescriptorSet set{};
   // Resource preparation above must always run, even when the descriptor set
   // itself is reusable. Pool reset/slot activation invalidates every old set.
-  static uint64_t cacheGeneration = ~uint64_t{0};
-  static SubmissionDescriptorCache descriptorCache;
-  static LastDescriptorSet lastDescriptors[2];
+  struct Memo { uint64_t cacheGeneration = ~uint64_t{0}; SubmissionDescriptorCache descriptorCache; LastDescriptorSet lastDescriptors[2]; };
+  DRAW_THREAD_STATIC(memo, Memo);
+  auto& cacheGeneration = memo.cacheGeneration; auto& descriptorCache = memo.descriptorCache;
+  auto& lastDescriptors = memo.lastDescriptors;
   if (cacheGeneration != R.submissionGeneration) {
     descriptorCache.clear();
     lastDescriptors[0] = {}; lastDescriptors[1] = {};
     cacheGeneration = R.submissionGeneration;
   }
-  ++R.descriptorLookups;
+  ++draw_counters().descriptorLookups;
   auto &last = lastDescriptors[vertex ? 0 : 1];
   if (descriptor_matches(last, layout, writes, writeCount)) {
-    ++R.descriptorCacheHits;
-    ++R.descriptorFastHits;
+    ++draw_counters().descriptorCacheHits;
+    ++draw_counters().descriptorFastHits;
     return last.set;
   }
   const uint64_t hash = descriptor_hash(layout, writes, writeCount);
   if (auto found = descriptorCache.find(hash, layout, writes, writeCount)) {
-    ++R.descriptorCacheHits;
+    ++draw_counters().descriptorCacheHits;
     remember_descriptors(last, layout, found, writes, writeCount);
     return found;
   }
+#ifdef WWHD_VK_SMOOTH
+  // (record_tokens.h: allocated and written on the record worker)
+  if (record_tokens::active())
+    if (const VkDescriptorSet token = record_tokens::define(layout, writes, writeCount)) {
+      ++draw_counters().descriptorAllocations;
+      descriptorCache.insert(hash, layout, token, writes, writeCount);
+      remember_descriptors(last, layout, token, writes, writeCount);
+      return token;
+    }
+#endif
   VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-  ai.descriptorPool = R.descriptorPool;
+  ai.descriptorPool = descriptor_pool();
   ai.descriptorSetCount = 1;
   ai.pSetLayouts = &layout;
   vk_check(vkAllocateDescriptorSets(R.device, &ai, &set), "descriptor set");
-  ++R.descriptorAllocations;
+  ++draw_counters().descriptorAllocations;
   for (uint32_t i = 0; i < writeCount; ++i) writes[i].dstSet = set;
   if (writeCount)
     vkUpdateDescriptorSets(R.device, writeCount, writes, 0, nullptr);
@@ -3006,8 +3479,10 @@ bool replay_stage(const StageReplay& in, const uint32_t* r, vk::Shader* sh, floa
   return true;
 }
 // WWHD_VK_FASTPATH_VERIFY: the full resolution of a continued draw, compared with the reused state
-bool verify_continued(const uint32_t* r, uint32_t prim) {
-  const auto& c = continuedEyes[stereoEye];
+// (partial: of a partial continuation, compared with the state it recorded)
+// textures=false: shaders, topology, targets and pipeline only (a partial draw whose new stage cannot continue)
+bool verify_continued(const uint32_t* r, uint32_t prim, bool partial = false, bool textures = true) {
+  const auto& c = continued_eyes()[stereoEye];
   int kind = -1;
   char detail[200] = "";
   uint64_t fsKey = 0;
@@ -3021,8 +3496,11 @@ bool verify_continued(const uint32_t* r, uint32_t prim) {
   else if (ps != c.ps || !ps || !ps->ready()) kind = 2;
   else if (primitive_topology(prim) != c.topology) kind = 7;
   else if (!resolve_targets(r, ps, t) || !t.same(c.targets)) kind = 3;
-  else if (&pipeline(r, vs, ps, fs, c.topology, t.colors, t.depth) != c.pipeline) kind = 4;
-  else
+  else if (&pipeline(r, vs, ps, fs, c.topology, t.colors, t.depth) != c.ownPipeline ||
+           (c.subsetAbsent && &pipeline(r, vs, ps, fs, c.topology, c.subsetColors, t.depth,
+                                        {.clearMask = pass_reuse::clear_mask(c.subsetAbsent), .background = true}) != c.pipeline))
+    kind = 4;
+  else if (textures)
     for (int stage = 0; stage < 2 && kind < 0; ++stage) {
       vk::Shader* sh = stage ? ps : vs;
       const auto& cs = c.stages[stage];
@@ -3054,18 +3532,19 @@ bool verify_continued(const uint32_t* r, uint32_t prim) {
   ++st.mismatches;
   ++st.totalMismatches;
   ++st.mismatchKinds[kind];
-  static int logged = 0;
+  DRAW_THREAD_STATIC(logged, int);
   if (logged < 50) {
     ++logged;
-    LOG("[vulkan fastpath] verify mismatch #%llu: %s%s; frame %llu draw %llu prim %u vs %08X ps %08X fs %08X",
-        (unsigned long long)st.totalMismatches, mismatchKindNames[kind], detail, (unsigned long long)R.frame,
+    LOG("[vulkan fastpath] verify mismatch #%llu%s: %s%s; frame %llu draw %llu prim %u vs %08X ps %08X fs %08X",
+        (unsigned long long)st.totalMismatches, partial ? " (partial continuation)" : "", mismatchKindNames[kind], detail,
+        (unsigned long long)R.frame,
         (unsigned long long)R.drawCount, prim, r[mmSQ_PGM_START_VS] << 8, r[mmSQ_PGM_START_PS] << 8,
         r[mmSQ_PGM_START_FS] << 8);
   }
   return false;
 }
 ContinuedReason continued_reason(const uint32_t* r, uint32_t prim) {
-  auto& c = continuedEyes[stereoEye];
+  auto& c = continued_eyes()[stereoEye];
   if (!c.valid) return c.invalidReason;
   if (c.frame != R.frame) return kNewFrame;
   if (c.stateVersion != gx2::g_full_state_version) return kRegisters;
@@ -3081,6 +3560,15 @@ ContinuedReason continued_reason(const uint32_t* r, uint32_t prim) {
     c.scissorBR = r[REGADDR::PA_SC_GENERIC_SCISSOR_BR];
   }
   return kContinued;
+}
+// WWHD_VK_FASTPATH_PARTIAL: a draw that registers kept from continuing (kRegisters: the state is
+// valid and of this frame) may reuse pieces of the state: everything else continued_reason checks
+// holds, and no register outside the known groups changed
+bool partial_candidate(uint32_t prim) {
+  const auto& c = continued_eyes()[stereoEye];
+  return c.surfaceEpoch == g_surface_epoch && c.prim == prim && c.aoMode == ao_mode() &&
+         c.aoHires == ao_hires_enabled() && c.aniso == aniso_enabled() && c.pipeline &&
+         !(partial_groups()[stereoEye] >> gx2::kSgOther & 1);
 }
 } // namespace
 // Sizing (WWHD_VK_MEMORY_LOG_FRAMES): the game's pipelines (never freed), those still compiling (each holds its two
@@ -3131,9 +3619,24 @@ void reset_ao_private_cache() {
   }
 }
 void drain_pending_guest_pipelines() {
-  for (auto& [key, value] : pipelines) resolve_pending_pipeline(value);
+  // (a background variant is not waited for: never recorded, nothing here needs it; the compiler's
+  // shutdown, finish_pipeline_demand, lets its lane finish)
+  g_drainingPipelines = true;
+  try {
+    for (auto& [key, value] : pipelines)
+      if (!value.pendingCompile || !value.pendingCompile->background) resolve_pending_pipeline(value);
+  }
+  catch (...) { g_drainingPipelines = false; throw; }
+  g_drainingPipelines = false;
 }
-void reset_pipeline_lookup_cache() { lastPipelineLookup = {}; pipelineLookaside = {}; samplerMemo = {}; drawBatchState = {}; continuedEyes = {}; }
+// the calling thread's lookup memos (a draw thread: at the start of its work, once the threads exist)
+void reset_thread_lookup_memos() {
+  last_pipeline_lookup() = {}; pipeline_lookaside() = {}; sampler_memo() = {}; continued_eyes() = {};
+}
+// (render thread, no draw thread running)
+void reset_pipeline_lookup_cache() {
+  reset_thread_lookup_memos(); drawBatchState = {};
+}
 uint64_t draw_batch_submissions() { return drawBatchSubmissions; }
 // WWHD_VK_TRACE_PASSES=1 (issue #144): log each new render pass shape once, just before the driver
 // sees it, so a crash inside vkCmdBeginRendering names the last pass in the crash report's log lines
@@ -3141,7 +3644,7 @@ static void trace_pass(const std::array<Surface *, 8> &colors, uint32_t ncolor, 
                        uint32_t depthSlice, uint32_t width, uint32_t height) {
   static const bool on = [] { const char *e = getenv("WWHD_VK_TRACE_PASSES"); return e && *e == '1'; }();
   if (!on) return;
-  static std::unordered_set<std::string> seen;
+  DRAW_THREAD_STATIC(seen, std::unordered_set<std::string>);
   std::string key = std::to_string(ncolor) + ":";
   for (uint32_t i = 0; i < ncolor; ++i)
     key += colors[i] ? std::to_string(colors[i]->fmt.pixel) + "/" + std::to_string(colors[i]->usage) + "," : "-,";
@@ -3167,8 +3670,15 @@ static bool sun_atlas_target(const uint32_t* r) {
   return r[mmDB_HTILE_DATA_BASE]==((1024u<<16)|1024u) && r[gx2::kDepthSlicesReg]==3 &&
       LatteMRT::GetActiveDepthBufferMask(*reinterpret_cast<const LatteContextRegister*>(r));
 }
+#include "batch_draw_part2.h"  // (same-state draw runs, part 2)
 void draw_stereo(const uint32_t *r,uint32_t prim,uint32_t count,uint32_t indexType,
                  uint32_t indexAddr,uint32_t baseVertex,uint32_t instances) {
+  // a held run (gx2/draw_runs.h): one instanced draw, or nothing drawn here (gx2 then draws its pieces)
+  batch_register();
+  if (const draw_batch::Batch* run = draw_batch::current()) [[unlikely]] {
+    batch_draw_run(r, prim, count, indexType, indexAddr, baseVertex, *run);
+    return;
+  }
   if(stereo::frame.mode==stereo::Off) {
     stereo_select_eye(0);
     draw(r,prim,count,indexType,indexAddr,baseVertex,instances);
@@ -3194,10 +3704,19 @@ void draw_stereo(const uint32_t *r,uint32_t prim,uint32_t count,uint32_t indexTy
 }
 void clouds_before_draw(const uint32_t* r, const vk::Shader* ps, Surface* color0, uint32_t slice0, Surface* depth);
 bool clouds_skip_card();
+// the tall grass vertex programs (Graphics > Grass draw distance), by vk::vertex_program_hash
+// (the three of the islands' tall grass, 832, 1120 and 1648 bytes)
+constexpr uint64_t kGrassVs[] = {0x23CDD3D4D6BAAACDull, 0x042E089911FC3CC0ull, 0x7C8717CA596569B3ull};
+
+bool clouds_pass_subset_ok(const std::array<Surface*, 8>& colors, const Surface* depth);
 void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
           uint32_t indexAddr, uint32_t baseVertex, uint32_t instances, bool* viewIndependent) {
   const uint32_t dirtyGroups = gx2::take_dirty_groups();  // register groups changed since the previous draw
-  auto& continued = continuedEyes[stereoEye];
+  if (__builtin_expect(fastpath_config().oracle, 0))
+    for (auto& g : oracle.groups) g |= dirtyGroups;
+  if (__builtin_expect(fastpath_config().partial, 0))
+    for (auto& g : partial_groups()) g |= dirtyGroups;
+  auto& continued = continued_eyes()[stereoEye];
   // the top-level stereo draw only, never the AO replay below
   StereoShaders* shadersOut = std::exchange(stereoShadersOut, nullptr);
   const StereoShaders* backdropReplay = std::exchange(backdropShadersIn,nullptr);
@@ -3217,15 +3736,47 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   if (r[REGADDR::PA_CL_CLIP_CNTL] & (1 << 22))
     return;
   ((uint32_t *)r)[REGADDR::VGT_PRIMITIVE_TYPE] = prim;
+  // Graphics > Grass draw distance (render::grass_distance): drop (before any resolution) the tall grass patches whose
+  // model translation (vertex uniform block 1, a 3x4 row-major matrix) lies farther than that from the drawn camera's
+  // eye (interp::drawn_eye; horizontal). The grass is told by its vertex program's bytes (kGrassVs). A patch is 108
+  // vertices; the same programs also draw the small palms and plants (216), which stay.
+  const int grassDistance = render::grass_distance();
+  if (grassDistance > 0 && uint64_t(count) * instances == 108) {
+    // a few programs a frame: their answer is kept for the frame (program_hash revalidates once per frame)
+    struct Seen { uint32_t addr = 0, size = 0; uint64_t frame = ~0ull; bool grass = false; };
+    DRAW_THREAD_STATIC(seen, std::array<Seen, 8>);
+    const uint32_t vsAddr = r[mmSQ_PGM_START_VS] << 8, vsSize = r[mmSQ_PGM_START_VS + 1];
+    Seen& s = seen[(vsAddr >> 8) & 7];
+    if (s.frame != R.frame || s.addr != vsAddr || s.size != vsSize) {
+      const uint64_t h = vk::vertex_program_hash(r, R.frame);
+      s = {vsAddr, vsSize, R.frame, h && std::find(std::begin(kGrassVs), std::end(kGrassVs), h) != std::end(kGrassVs)};
+    }
+    float eye[3];
+    const uint32_t addr = r[mmSQ_VTX_UNIFORM_BLOCK_START + 7], size = r[mmSQ_VTX_UNIFORM_BLOCK_START + 8] + 1;
+    if (s.grass && addr && size >= 48 && interp::drawn_eye(eye)) {
+      float m[12];
+      std::memcpy(m, mem::ptr(addr), sizeof m);  // uploaded as is (uniform())
+      const float dx = m[3] - eye[0], dz = m[11] - eye[2], d = float(grassDistance);
+      if (dx * dx + dz * dz > d * d) {
+        // the next draw continues from the previous drawn one: keep this draw's register changes
+        gx2::g_dirty_groups |= dirtyGroups;
+        return;
+      }
+    }
+  }
   // continued-draw fast path (see fastpath_config); the AO replay draw stays outside of it
   const auto& fastPath = fastpath_config();
-  // a replayed eye 1 draw records no continuation of its own
-  const bool fastPathDraw = fastPath.on && !aoPrivateReplay && !replay && !gamepad_backdrop_replaying();
-  if (replay) {
+  // a replayed eye 1 draw records no continuation of its own; nor does a held run's instanced draw (batch_draw.h)
+  BatchDraw* const batch = batch_draw();
+  const bool fastPathDraw = fastPath.on && !aoPrivateReplay && !replay && !batch && !gamepad_backdrop_replaying();
+  if (replay || batch) {
     continued.valid = false;
     continued.invalidReason = kNoState;
   }
   bool fast = false;
+  bool registerBreak = false;  // resolved in full for changed registers
+  bool partialCandidate = false;  // WWHD_VK_FASTPATH_PARTIAL: such a draw may reuse pieces of the state
+  uint32_t oracleCombo = 0;    // WWHD_VK_FASTPATH_ORACLE: the breaking groups of such a draw
   if (fastPathDraw) {
     if (fastPath.stats) report_continued_stats();
     ContinuedReason reason = continued_reason(r, prim);
@@ -3237,7 +3788,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
       if (g_surface_epoch != continued.surfaceEpoch) reason = kUpload;
     }
     if (reason == kContinued && fastPath.verifyEvery) {
-      static uint64_t verifyCounter = 0;
+      DRAW_THREAD_STATIC(verifyCounter, uint64_t);
       if (++verifyCounter % fastPath.verifyEvery == 0) {
         ++continuedStats.verified;
         ++continuedStats.totalVerified;
@@ -3245,6 +3796,17 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
       }
     }
     fast = reason == kContinued;
+    registerBreak = reason == kRegisters;
+    partialCandidate = fastPath.partial && registerBreak && partial_candidate(prim);
+    continuedStats.partialCandidates += partialCandidate;
+    if (fastPath.oracle) {
+      // the state this draw could not continue, before the full path below replaces it
+      if (registerBreak) {
+        oracle.saved[stereoEye] = continued;
+        oracleCombo = oracle.groups[stereoEye] & ~gx2::kSgContinuedMask;
+      }
+      oracle.groups[stereoEye] = 0;
+    }
     if (fastPath.stats) {
       ++continuedStats.draws;
       ++continuedStats.reasons[reason];
@@ -3256,6 +3818,8 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
     continued.valid = false;
     continued.invalidReason = kNoState;
   }
+  if (fastPath.profSplit && !aoPrivateReplay)  // the AO replay draw counts in its draw's class
+    rprof::set_draw_class(fast ? rprof::kClassContinued : registerBreak ? rprof::kClassFullRegisters : rprof::kClassNone);
   uint64_t fsKey = 0;
   LatteFetchShader* fs;
   vk::Shader *vs, *ps;
@@ -3278,7 +3842,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
       if(checkedFetch)vk::translate_stages(r,checkedFetch,checkedKey,R.frame,g_shader_state_gen,checkedVs,checkedPs);
       if(fs!=checkedFetch||fsKey!=checkedKey||vs!=checkedVs||ps!=checkedPs)
         exception_report::raise("stereo shader reuse differs from independent second-eye resolution");
-      static uint64_t verified=0;
+      DRAW_THREAD_STATIC(verified, uint64_t);
       if(++verified%100000==0)LOG("[stereo verify] %llu second-eye shader resolutions matched",(unsigned long long)verified);
     }
   } else {
@@ -3287,6 +3851,17 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
       exception_report::raise("missing Vulkan fetch shader");
     vk::translate_stages(r, fs, fsKey, R.frame, g_shader_state_gen, vs, ps);
   }
+  // a held run's instanced draw: its vertex shader's batched variant (batch_draw.h; batch_accept took this one)
+  if (batch) {
+    if (vs != batch->base || !ps || !ps->ready()) { batch->declined = true; return; }
+    vs = batch->variant;
+  }
+  // WWHD_VK_FASTPATH_PARTIAL: the state's own shaders (the state's fields stay as recorded until this
+  // draw records its own); partialChanged: the breaking groups changed since it was recorded
+  // Not while 60 fps (generated) adds the HUD coverage: it changes a draw's targets and pipeline (covSlot below).
+  const bool partial = partialCandidate && fs == continued.fs && fsKey == continued.fsKey && vs == continued.vs &&
+                       ps == continued.ps && vs && vs->ready() && ps && ps->ready() && !reproj::hud_coverage_wanted();
+  const uint32_t partialChanged = partial ? partial_groups()[stereoEye] & ~gx2::kSgContinuedMask : 0;
   rprof::mark(rprof::kShader);
   if (shadersOut && vs && vs->ready() && ps && ps->ready()) {
     shadersOut->fs = fs;
@@ -3344,6 +3919,9 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   VkPrimitiveTopology topology;
   // Converted (big-endian, fan, quad, loop, other restart marker) index data from the buffer cache:
   // keyed by everything the conversion reads; a hit skips the conversion.
+  // (draw threads) a buffer cache entry this draw looked up stays under the buffers' lock to the draw's end: its
+  // memo and shadow are shared, and a miss is armed until the upload below
+  std::optional<draw_locks::Guard> bufferLocked;
   bufcache::Entry* convertedEntry = nullptr;
   bool convertedHit = false;
   bufcache::Key convertedKey{};
@@ -3356,6 +3934,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
         uint64_t(count) | uint64_t(prim & 0xff) << 32 | uint64_t(indexType & 0xff) << 40 |
             uint64_t(stripRestart) << 48 | uint64_t(specializeIndices) << 49,
         stripRestart ? restartIndex : 0};
+    if (!bufferLocked) bufferLocked.emplace(draw_locks::kBuffers);
     switch (buffer_cache().lookup(convertedKey, uint32_t(guestBytes), convertedEntry)) {
     case bufcache::kHit: convertedHit = true; break;
     case bufcache::kMiss: break;  // armed: convert below, then upload
@@ -3471,13 +4050,23 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   }
   rprof::mark(rprof::kIndices);
   DrawTargets targets;
+  // partial: the state's targets while their registers did not change and the scissor leaves the
+  // same colour buffers active (continued_reason)
+  const bool partialTargets = partial && !(partialChanged & gx2::kSgPartialTargetsMask) &&
+      (r[REGADDR::PA_SC_GENERIC_SCISSOR_BR] == continued.scissorBR ||
+       LatteMRT::GetActiveColorBufferMask(ps->dec, *reinterpret_cast<const LatteContextRegister*>(r)) ==
+           continued.targets.activeColors);
   if(backdropReplay) targets=backdropReplay->targets;
-  else if (fast) targets = continued.targets;
-  else if (!(replay ? resolve_replay_targets(r, ps, targets) : resolve_targets(r, ps, targets)))
+  else if (fast || partialTargets) targets = continued.targets;
+  else if (!(replay ? resolve_replay_targets(r, ps, targets) : PASS_TRUSTED_TARGETS(r, ps, targets)))
     return;
   if (auto* backdrop = gamepad_backdrop_replay_target()) {
     targets.colors[0] = backdrop;
     targets.slices[0] = 0;
+    // A capture smaller than the pane's target (capped at about 1920x1080): the
+    // same draw, scaled. Viewport and scissor follow from sx/sy (the original's
+    // raster state is not reused at another scale).
+    backdrop_scale_targets(targets, backdrop->extent.width, backdrop->extent.height);
   }
   auto& colors = targets.colors;
   auto& slices = targets.slices;
@@ -3487,7 +4076,8 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   clouds_before_draw(r, ps, colors[0], slices[0], depth);  // clouds.cpp: cloud shadows
   rprof::mark(rprof::kTargets);
   // 60 fps (generated): a HUD draw into the TV picture writes its coverage too (only while it runs;
-  // a continued draw keeps the targets and pipeline it was resolved with)
+  // a continued draw keeps the targets and pipeline it was resolved with). Decided on the draw's own
+  // colours, before the pass subset (which is then not taken).
   uint32_t covSlot = 0;
   if (!fast && !replay && !aoPrivateReplay && !backdropReplay && reproj::hud_coverage_wanted())
     if (Surface* cov = reproj::hud_coverage_target(colors[0])) {
@@ -3503,9 +4093,24 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
         reproj::hud_coverage_failed();  // this frame's in-between one: the HUD found by comparing pictures
       }
     }
-  Pipeline* pp = fast ? continued.pipeline
+  // partial: the same pipeline key (same shaders, topology and targets, no key register changed); the
+  // draw's own targets, before a pass subset takes over the open pass's (the state keeps its own too)
+  const bool partialSameTargets = partial && targets.same(continued.targets);
+  const bool partialPipeline = partialSameTargets && topology == continued.topology &&
+                               !(partialChanged & gx2::kSgPartialPipelineMask);
+  Pipeline* pp = nullptr;
+  if (batch) [[unlikely]] {
+    // the variant's pipeline: made in the background lane only (never on the render thread, never a recipe); until it
+    // is ready nothing is drawn here and gx2 draws the run's pieces one by one
+    Pipeline& got = pipeline(r, vs, ps, fs, topology, colors, depth, PipelineVariant{.background = true});
+    if (&got != &declined_pipeline_storage() && !got.pipeline && got.pendingCompile && !got.compileError)
+      resolve_pending_pipeline(got, false);
+    if (&got == &declined_pipeline_storage() || !got.pipeline || got.pendingCompile) { batch->declined = true; return; }
+    pp = &got;
+  } else
+  pp = fast || partialPipeline ? continued.ownPipeline
       : !backdropReplay && replay && replay->formats == target_formats(colors, depth) ? replay->pipeline
-      : &pipeline(r, vs, ps, fs, topology, colors, depth, covSlot);
+      : &pipeline(r, vs, ps, fs, topology, colors, depth, {.covSlot = covSlot});
   if (covSlot) {  // its coverage variant still compiling (or failed): drawn as usual, the frame generated the old way
     if (pp->pendingCompile) resolve_pending_pipeline(*pp, false);
     if (!pp->pipeline || pp->pendingCompile) {
@@ -3515,13 +4120,51 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
       pp = &pipeline(r, vs, ps, fs, topology, colors, depth);
     }
   }
-  auto &p = *pp;
+  // the draw's own pipeline, exactly as without the pass subset
+  auto &own = *pp;
+  // Pass subset (take_pass_subset): colour slots taken over from the open pass, written by nothing. Only
+  // when the draw's own pipeline is ready (so falling back to it later never waits) and its masked
+  // variant is ready too: that variant is only ever compiled in the background lane (never on the render
+  // thread, never recorded as a recipe), and until it is ready the draw keeps its own pass as before.
+  // Not while the GamePad backdrop captures or replays (its snapshot keeps the draw's own targets), for
+  // a HUD coverage draw (60 fps (generated), decided on the draw's own colours above), nor with stereo,
+  // eye 1's replay, the AO replay, or without the async compiler.
+  uint32_t subsetAbsent = 0;
+  std::array<Surface*, 8> ownColors{};  // the draw's own colour targets, when it took over others
+  std::array<uint32_t, 8> ownSlices{};
+  Pipeline* subsetPipeline = nullptr;
+  if (pass_reuse::subset_on() && pass_state().rendering && pass_state().tracked && !aoPrivateReplay && !replay && !backdropReplay && !batch &&
+      !covSlot && stereo::frame.mode == stereo::Off && own.pipeline && !own.pendingCompile && async_pipeline_enabled() &&
+      !gamepad_backdrop_replaying() && !gamepad_backdrop_capture_active()) {
+    ownColors = colors;
+    ownSlices = slices;
+    subsetAbsent = take_pass_subset(r, vs, ps, targets);
+    // toon clouds / horizon haze drawn into this pass next must not need a pipeline for its wider target set
+    if (subsetAbsent && !clouds_pass_subset_ok(colors, depth)) {
+      colors = ownColors;
+      slices = ownSlices;
+      subsetAbsent = 0;
+    }
+    if (subsetAbsent) {
+      subsetPipeline = (fast || partialPipeline) && subsetAbsent == continued.subsetAbsent && continued.subsetColors == colors
+          ? continued.pipeline : masked_variant(own, r, vs, ps, fs, topology, colors, depth, subsetAbsent);
+      if (!subsetPipeline || !subsetPipeline->pipeline) {
+        // its variant isn't ready (compiling, not admitted, or failed): drawn as before, in its own pass
+        subsetPipeline = nullptr;
+        colors = ownColors;
+        slices = ownSlices;
+        subsetAbsent = 0;
+      }
+    }
+  }
+  const uint32_t subsetClear = pass_reuse::clear_mask(subsetAbsent);
+  auto &p = subsetPipeline ? *subsetPipeline : own;
   rprof::mark(rprof::kPipeline);
   if (!p.pipeline && !p.pendingCompile) return;
   // Shader compile Fast (background_shaders.h): a draw that may be left out only waits the frame's
   // budget and is left out of this frame if its pipeline is not ready by then
   const bool trackTargets = bgshaders::enabled() && !aoPrivateReplay && !gamepad_backdrop_replaying();
-  if (p.pendingCompile && trackTargets && !background_wait(r, p, colors, depth)) return;
+  if (p.pendingCompile && trackTargets && !background_wait(r, p, colors, depth, subsetClear)) return;
   if (p.pendingCompile && !bgshaders::enabled()) bgshaders::exact(bgshaders::kOff);  // (the AO pass's private
                                                                                       // copy of a draw waits)
   // A capture is published only after its private pipeline is actually ready.
@@ -3534,8 +4177,16 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
     resolve_pending_pipeline(p, false);
     if (p.pendingCompile) { gamepad_backdrop_debug("pipeline-pending", R.frame); return; }
   }
-  if (p.pendingCompile && !begin_exact_preparation()) resolve_pending_pipeline(p);
-  if (trackTargets) track_drawn(r, colors, depth);
+#ifdef WWHD_VK_SMOOTH
+  // (pipeline_future.h) a compile the record worker or the pipeline worker finished is taken here, as a poll
+  if (p.pendingCompile && pipeline_future::active()) resolve_pending_pipeline(p, false);
+#endif
+  if (p.pendingCompile && !begin_exact_preparation()
+#ifdef WWHD_VK_SMOOTH
+      && !pipeline_future::active()  // (pipeline_future.h: the record worker waits for it)
+#endif
+     ) resolve_pending_pipeline(p);
+  if (trackTargets) track_drawn(r, colors, depth, subsetClear);
   if (!p.pipeline && !p.pendingCompile) return; // terminal driver failure, not pending
   if(feedback_stats_enabled()) report_feedback_stats();
   if(vertex_window_stats_enabled()) report_vertex_window_stats();
@@ -3545,12 +4196,29 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
       ? (stereoEye ? 1.0f : -1.0f)*stereo::frame.depth*stereo::eyeDistanceAtUnitDepth : 0.0f;
   const bool sunShadow = ps->kind == gfx::ProgramKind::SunShadowMask;
   const bool recordState = fastPathDraw && !fast;
-  if (recordState)
+  if (recordState && !partial)
     for (auto& stage : continued.stages) stage = {};
+  // partial: a stage keeps the state's texture/sampler bindings while the targets are the same and no
+  // texture or sampler register changed. As on a continued draw, its textures' guest writes upload
+  // first; an upload (of these or of the vertex stage's resolution before) ends the surface epoch
+  // the bindings were resolved in, and the stage resolves in full. Each stage decides right before
+  // it binds, so the pixel stage sees what the vertex stage uploaded, in the full path's order.
+  const bool partialTextures = partialSameTargets && !(partialChanged & gx2::kSgPartialTexturesMask);
+  std::array<bool, 2> partialStage{};
+  auto partial_stage = [&](int s) {
+    if (!partial) return;
+    auto& stage = continued.stages[s];
+    if (partialTextures) {
+      for (uint32_t i = 0; i < stage.count; ++i) upload_surface(stage.textures[i].surface);
+      partialStage[s] = g_surface_epoch == continued.surfaceEpoch;
+    }
+    if (!partialStage[s]) stage = {};
+  };
+  partial_stage(0);
   // eye 1 replays a stage of eye 0's draw at the same scale through the same pipeline
   const bool replayStages = replay && &p == replay->pipeline && replay->sx == sx && replay->sy == sy;
   StageResources vres, pres;
-  g_artisticBias = ::gfx::artistic_mips::resolution_bias(sx, sy);
+  artistic_bias() = ::gfx::artistic_mips::resolution_bias(sx, sy);
   if(backdropReplay) {
     // Identical shaders and dynamic-uniform mode give identically defined
     // descriptor-set layouts, even though the private alpha pipeline differs.
@@ -3560,13 +4228,16 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   if (!replayStages || !replay->stages[0].valid ||
       !replay_stage(replay->stages[0], r, vs, cameraEye, colors, depth, vres))
     vres = bind_stage(r, vs, p.sets[0], p.dynamicUniforms, sx, sy, colors, depth, probe, cameraEye, sunShadow,
-                      fast ? &continued.stages[0] : nullptr, recordState ? &continued.stages[0] : nullptr,
+                      fast || partialStage[0] ? &continued.stages[0] : nullptr,
+                      recordState && !partialStage[0] ? &continued.stages[0] : nullptr,
                       shadersOut ? &shadersOut->stages[0] : nullptr);
+  partial_stage(1);
   if (!replayStages || !replay->stages[1].valid ||
       !replay_stage(replay->stages[1], r, ps, sunShadow ? cameraEye : 0, colors, depth, pres))
     pres = bind_stage(r, ps, p.sets[1], p.dynamicUniforms, sx, sy, colors, depth, probe,
                       sunShadow ? cameraEye : 0, sunShadow,
-                      fast ? &continued.stages[1] : nullptr, recordState ? &continued.stages[1] : nullptr,
+                      fast || partialStage[1] ? &continued.stages[1] : nullptr,
+                      recordState && !partialStage[1] ? &continued.stages[1] : nullptr,
                       shadersOut ? &shadersOut->stages[1] : nullptr);
   }
   if (shadersOut) {
@@ -3604,20 +4275,71 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
       c.targets = targets;
       c.scissorBR = r[REGADDR::PA_SC_GENERIC_SCISSOR_BR];
       c.pipeline = &p;
+      c.ownPipeline = &own;
+      c.subsetAbsent = subsetAbsent;
+      c.subsetColors = colors;
+      if (subsetAbsent) {  // the continued state keeps the draw's own targets (verify_continued)
+        c.targets.colors = ownColors;
+        c.targets.slices = ownSlices;
+      }
+      partial_groups()[stereoEye] = 0;  // the groups changed since this state
+      if (partial) {
+        auto& st = continuedStats;
+        ++st.partial;
+        st.partialTargets += partialTargets;
+        st.partialPipeline += partialPipeline;
+        st.partialStages[0] += partialStage[0];
+        st.partialStages[1] += partialStage[1];
+        // WWHD_VK_FASTPATH_VERIFY: the full resolution against everything this draw recorded,
+        // reused or resolved (the texture lists only of a state that can continue: a stage that cannot
+        // was resolved in full, but the targets and pipeline it was drawn with may have been reused)
+        DRAW_THREAD_STATIC(partialVerifyCounter, uint64_t);
+        if (fastPath.verifyEvery && ++partialVerifyCounter % fastPath.verifyEvery == 0) {
+          ++st.verified;
+          ++st.totalVerified;
+          if (!verify_continued(r, prim, true, c.valid)) {
+            c.valid = false;
+            c.invalidReason = kVerifyMismatch;
+          }
+        }
+      }
+      if (fastPath.oracle) {
+        OracleKey key;
+        oracle_ps_key(r, key);
+        if (registerBreak && !partial) oracle_count(oracleCombo, oracle.saved[stereoEye], c, oracle.psKey[stereoEye], key);
+        oracle.psKey[stereoEye] = key;
+      }
     }
   }
   // Texture uploads, feedback copies, and sampling transitions above may have
   // ended the previous pass. Reuse only its exact active attachment set.
-  bool reusePass = R.rendering && R.passTracked && R.passColors == colors &&
+  bool reusePass = pass_state().rendering && pass_state().tracked && pass_state().colors == colors &&
                    std::equal(std::begin(slices), std::end(slices),
-                              R.passSlices.begin()) &&
-                   R.passDepth == depth && R.passDepthSlice == depthSlice &&
-                   R.passWidth == width && R.passHeight == height;
+                              pass_state().slices.begin()) &&
+                   pass_state().depth == depth && pass_state().depthSlice == depthSlice &&
+                   pass_state().width == width && pass_state().height == height;
   for (auto *color : colors)
     if (color && color->layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
       reusePass = false;
   if (depth && depth->layout != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
     reusePass = false;
+  // pass subset: the textures bound above ended the pass anyway, so the draw begins a pass of its own
+  // targets with its own pipeline (ready: checked before the subset was taken), exactly as without the
+  // subset. Its descriptor sets were made with the variant's set layouts, which are identically defined
+  // (the same shaders and uniform mode), so they suit its own pipeline layout.
+  if (subsetAbsent && !reusePass) {
+    colors = ownColors;
+    slices = ownSlices;
+    subsetAbsent = 0;
+    if (fastPathDraw && !fast) {
+      continued.pipeline = &own;
+      continued.subsetAbsent = 0;
+      continued.subsetColors = ownColors;
+    }
+  } else if (subsetAbsent) {
+    ++R.passSubsetKept;
+  }
+  Pipeline& dp = subsetAbsent ? p : own;  // the pipeline the draw is recorded with
   struct DrawStateCache {
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkBuffer indexBuffer = VK_NULL_HANDLE;
@@ -3647,7 +4369,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
     bool blendValid = false, stencilValid = false;
   };
   // per eye: while stereo is on, each eye's pass stays open in its own command stream
-  static std::array<DrawStateCache, 2> states;
+  DRAW_THREAD_STATIC(states, std::array<DrawStateCache, 2>);
   auto& state = states[stereoEye];
   // A tracked active pass can only contain our draw commands. Every pass end,
   // including submit/fence/reset, makes reusePass false on the next draw.
@@ -3699,6 +4421,8 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
     ri.pColorAttachments = attachments.data();
     ri.pDepthAttachment = depth ? &da : nullptr;
     ri.pStencilAttachment = depth && depth->fmt.stencil ? &da : nullptr;
+    // textures this pass read last time it ended for (sample_transition): ready before it begins
+    if (pass_reuse::prefetch_on() && stereo::frame.mode == stereo::Off) prefetch_pass_reads(colors, depth, width, height);
     if(R.gpuPassTimestampsEnabled) gpu_begin_render_scope(colors,depth,slices.data(),depthSlice,width,height);
     trace_pass(colors, ncolor, depth, depthSlice, width, height);
     begin_pass(cmd, ri, [&] {
@@ -3713,29 +4437,42 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
       return pass;
     });
     ++R.renderPassCount;
-    R.rendering = true;
-    R.passTracked = true;
-    R.passColors = colors;
-    std::copy(std::begin(slices), std::end(slices), R.passSlices.begin());
-    R.passDepth = depth;
-    R.passDepthSlice = depthSlice;
-    R.passWidth = width;
-    R.passHeight = height;
+    pass_state().rendering = true;
+    pass_state().tracked = true;
+    pass_state().colors = colors;
+    std::copy(std::begin(slices), std::end(slices), pass_state().slices.begin());
+    pass_state().depth = depth;
+    pass_state().depthSlice = depthSlice;
+    pass_state().width = width;
+    pass_state().height = height;
   }
   rprof::mark(rprof::kPass);
-  if (!p.pipeline && !p.pendingCompile) return;
-  const bool deferredPipelineDraw = bool(p.pendingCompile);
-  if (p.pendingCompile) {
-    auto* ownedPipeline = &p;
+  if (!dp.pipeline && !dp.pendingCompile) return;
+#ifdef WWHD_VK_SMOOTH
+  if (&dp != &p && dp.pendingCompile && pipeline_future::active()) resolve_pending_pipeline(dp, false);  // (as p's)
+#endif
+  const bool deferredPipelineDraw = bool(dp.pendingCompile);
+#ifdef WWHD_VK_SMOOTH
+  std::shared_ptr<pipeline_future::Future> future;  // (pipeline_future.h)
+  if (dp.pendingCompile && pipeline_future::active()) {
+    auto& pending = *dp.pendingCompile;
+    if (!pending.future) pending.future = pipeline_future::make(pending.ticket);
+    future = pending.future;
+    pipeline_future::bind(cmd, future);
+    state.pipeline = VK_NULL_HANDLE;
+  } else
+#endif
+  if (dp.pendingCompile) {
+    auto* ownedPipeline = &dp;
     record::emit_owned([ownedPipeline,cmd]() {
       resolve_pending_pipeline(*ownedPipeline);
       if(ownedPipeline->pipeline)
         record::vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ownedPipeline->pipeline);
     });
     state.pipeline = VK_NULL_HANDLE;
-  } else if (state.pipeline != p.pipeline) {
-    record::vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.pipeline);
-    state.pipeline = p.pipeline;
+  } else if (state.pipeline != dp.pipeline) {
+    record::vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dp.pipeline);
+    state.pipeline = dp.pipeline;
   }
   VkDescriptorSet sets[] = {vres.set, pres.set};
   std::array<uint32_t, 34> dynamicOffsets{};
@@ -3749,19 +4486,19 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   DescriptorBindProbe::Matches matches;
   const bool preparationStats=preparation_stats_enabled();
   if(skipRedundantBinds || preparationStats)
-    matches=state.descriptorProbe.observe(cmd,R.submissionGeneration,p.layout,sets,
+    matches=state.descriptorProbe.observe(cmd,R.submissionGeneration,dp.layout,sets,
         dynamicOffsets.data(),vres.dynamicOffsetCount,pres.dynamicOffsetCount);
   const auto bind=DescriptorBindProbe::bind_range(matches,skipRedundantBinds,
       vres.dynamicOffsetCount,pres.dynamicOffsetCount);
   if(preparationStats) {
-    ++R.cpuPreparation.descriptorBindCandidates;
-    R.cpuPreparation.descriptorWholeMatches+=matches.whole;
-    for(size_t stage=0;stage<2;++stage)R.cpuPreparation.descriptorStageMatches[stage]+=matches.stage[stage];
-    R.cpuPreparation.descriptorBindCalls+=bind.count!=0;
-    R.cpuPreparation.descriptorSkippedSets+=2-bind.count;
+    ++draw_counters().cpuPreparation.descriptorBindCandidates;
+    draw_counters().cpuPreparation.descriptorWholeMatches+=matches.whole;
+    for(size_t stage=0;stage<2;++stage)draw_counters().cpuPreparation.descriptorStageMatches[stage]+=matches.stage[stage];
+    draw_counters().cpuPreparation.descriptorBindCalls+=bind.count!=0;
+    draw_counters().cpuPreparation.descriptorSkippedSets+=2-bind.count;
   }
   if(bind.count)
-    record::vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,p.layout,
+    record::vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,dp.layout,
         bind.first,bind.count,sets+bind.first,bind.offsetCount,
         dynamicOffsets.data()+bind.offsetBegin);
   VkViewport vp;
@@ -3861,8 +4598,8 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
           v.binding, v.buffer, v.offset);
       if (!skip) record::vkCmdBindVertexBuffers(cmd, v.binding, 1, &v.buffer, &v.offset);
       if (preparationStats) {
-        R.vertexBindCalls += !skip;
-        R.vertexBindSkips += skip;
+        draw_counters().vertexBindCalls += !skip;
+        draw_counters().vertexBindSkips += skip;
       }
     }
     rprof::mark(rprof::kVertex);
@@ -3887,7 +4624,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   // cache entry's shadow, or of a CPU copy that the upload slice is written from. Never the slice's
   // mapped memory: upload memory is uncached or write-combined on discrete GPUs (issue #44). Unless it
   // is host-cached (R.uploadReadsDirect): then the slice's mapped bytes are scanned, as fast as a copy.
-  static std::vector<uint8_t> nativeIndexCopy;  // render thread only
+  DRAW_THREAD_STATIC(nativeIndexCopy, std::vector<uint8_t>);
   UploadSlice nativeIndexSlice{};
   const bool hostRestart = topology == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP ||
                            topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
@@ -3896,6 +4633,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   if (nativeIndices) {
     const uint32_t indexBytes = indexType == 0 ? 2 : 4;
     bufcache::Entry* indexEntry = nullptr;
+    if (buffer_cache_enabled() && !bufferLocked) bufferLocked.emplace(draw_locks::kBuffers);
     if (buffer_cache_enabled() && uint64_t(count) * indexBytes <= (8u << 20) &&
         cached_native_indices(indexAddr, count * indexBytes, nativeIndexSlice, indexEntry)) {
       nativeIndexData = indexEntry->shadow.data();
@@ -3943,8 +4681,8 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
     }
   }
   rprof::g_upload_kind = rprof::kUpVertex;
-  const bool cachedTrims = p.trimFetch == fs && p.trimVertex == vs &&
-                           p.bindingTrims.size() == fs->bufferGroups.size();
+  const bool cachedTrims = dp.trimFetch == fs && dp.trimVertex == vs &&
+                           dp.bindingTrims.size() == fs->bufferGroups.size();
   size_t trimGroup = 0;
   for (auto &g : fs->bufferGroups) {
     uint32_t addr =
@@ -3954,7 +4692,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
     if (!addr || !size)
       exception_report::raise("missing vertex buffer");
     const BindingTrimMetadata trim = cachedTrims
-        ? p.bindingTrims[trimGroup] : binding_trim_metadata(r, vs, g);
+        ? dp.bindingTrims[trimGroup] : binding_trim_metadata(r, vs, g);
     ++trimGroup;
     const auto attributeEnd = trim.attributeEnd;
     const auto stride = trim.stride;
@@ -3976,13 +4714,15 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
       ++t.bindings;t.eligible+=eligible;t.fallback+=!eligible;t.zeroStride+=stride==0;
       t.prefix+=copied;t.window+=copied-unused;
     }
-    R.vertexDeclaredBytes += size;
-    R.vertexCopiedBytes += copied;
+    draw_counters().vertexDeclaredBytes += size;
+    draw_counters().vertexCopiedBytes += copied;
     rprof::guest_read(rprof::kUpVertex, addr, copied);
     const uint64_t windowBegin=uint64_t(extent.minimum)*stride;
     const uint64_t windowEnd=uint64_t(extent.maximum)*stride+attributeEnd;
+    // Converted indices (quads) too: a buffer drawn in consecutive chunks otherwise copies its
+    // whole prefix once per chunk; their extent is the memoized scan of the converted bytes.
     const bool copyWindow=vertex_copy_window_enabled() &&
-        (nativeIndices || !indices.empty()) && supported && rate &&
+        (nativeIndices || convertedEntry || !indices.empty()) && supported && rate &&
         attributeEnd && stride && extent.valid && vertexExtent.valid &&
         windowEnd<=copied && windowBegin<windowEnd && windowBegin!=0;
     UploadSlice b;
@@ -3998,12 +4738,15 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
       if (shadersOut) shadersOut->add_vertex_bind(binding, converted.buffer, converted.offset);
       // The extra bind bypasses the normal bind cache.
       state.vertexBinds = {};
-      if (preparation_stats_enabled()) ++R.vertexBindCalls;
+      if (preparation_stats_enabled()) ++draw_counters().vertexBindCalls;
       if (cpuCount == uint32_t(g.attribCount)) continue;
     }
+    constexpr bool vtxSite = false;
     if (R.vertexDiagnostics.noVertexReuse)
-      b = snapshot(mem::ptr(addr), size, 4);  // the whole declared buffer, fresh every draw
-    else if (!buffer_cache_enabled() || !cached_guest_range(addr, copied, rprof::kUpVertex, b))
+      b = snapshot(WWHD_VERTEX_PTR(addr, size), size, 4);  // the whole declared buffer, fresh every draw
+    else if (vtxSite)
+      b = snapshot(WWHD_VERTEX_PTR(addr, copied), copied, 4);
+    else if (!WWHD_VERTEX_CACHE_OK(addr, copied) || !cached_guest_range(addr, copied, rprof::kUpVertex, b))
       b = copyWindow
         ? vertex_window_snapshot(g.attributeBufferIndex,addr,copied,
                                  uint32_t(windowBegin),uint32_t(windowEnd-windowBegin))
@@ -4019,15 +4762,15 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
     const bool skip=skipVertexBinds && !R.vertexDiagnostics.noVertexReuse && state.vertex_bind_matches(cmd,
         R.submissionGeneration,g.attributeBufferIndex,b.buffer,offset);
     if(preparation_stats_enabled()) {
-      R.vertexBindCalls+=!skip;
-      R.vertexBindSkips+=skip;
+      draw_counters().vertexBindCalls+=!skip;
+      draw_counters().vertexBindSkips+=skip;
     }
     if (shadersOut) shadersOut->add_vertex_bind(g.attributeBufferIndex, b.buffer, offset);
     if(!skip)
       record::vkCmdBindVertexBuffers(cmd,g.attributeBufferIndex,1,&b.buffer,&offset);
   }
 #ifdef __ANDROID__
-  static std::set<std::tuple<uint32_t, uint32_t, bool, bool, bool, bool>> seenIndexPaths;
+  DRAW_THREAD_STATIC(seenIndexPaths, std::set<std::tuple<uint32_t, uint32_t, bool, bool, bool, bool>>);
   const auto indexDiagnostic = std::make_tuple(prim, indexType, nativeIndices, bool(indexAddr), baseVertex != 0, stripRestart);
   if (seenIndexPaths.size() < 32 && seenIndexPaths.insert(indexDiagnostic).second)
     LOG("[vulkan index observed] guestPrimitive=0x%x guestIndexType=%u indexed=%u native=%u hostType=%s stripRestart=%u nonzeroBaseVertex=%u",
@@ -4042,7 +4785,10 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
                          indexType == 0 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
     recordDraw(true, nativeIndexSlice.buffer, nativeIndexSlice.offset,
                indexType == 0 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32, count);
-    if(deferredPipelineDraw) { auto* pipeline=&p; record::emit_owned([=] { if(pipeline->pipeline) gfxvk::vkCmdDrawIndexed(cmd, count, instances, 0, int32_t(baseVertex), 0); }); }
+#ifdef WWHD_VK_SMOOTH
+    if(future) pipeline_future::draw_indexed(cmd, future, count, instances, int32_t(baseVertex)); else
+#endif
+    if(deferredPipelineDraw) { auto* pipeline=&dp; record::emit_owned([=] { if(pipeline->pipeline) gfxvk::vkCmdDrawIndexed(cmd, count, instances, 0, int32_t(baseVertex), 0); }); }
     else record::vkCmdDrawIndexed(cmd, count, instances, 0, int32_t(baseVertex), 0);
   } else if (convertedEntry) {
     const uint32_t converted = convertedEntry->outSize / 4;
@@ -4050,24 +4796,34 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
     rprof::guest_read(rprof::kUpIndex, indexAddr, guestBytes);
     bindIndex(b.buffer, b.offset, VK_INDEX_TYPE_UINT32);
     recordDraw(true, b.buffer, b.offset, VK_INDEX_TYPE_UINT32, converted);
-    if(deferredPipelineDraw) { auto* pipeline=&p; record::emit_owned([=] { if(pipeline->pipeline) gfxvk::vkCmdDrawIndexed(cmd, converted, instances, 0, int32_t(baseVertex), 0); }); }
+#ifdef WWHD_VK_SMOOTH
+    if(future) pipeline_future::draw_indexed(cmd, future, converted, instances, int32_t(baseVertex)); else
+#endif
+    if(deferredPipelineDraw) { auto* pipeline=&dp; record::emit_owned([=] { if(pipeline->pipeline) gfxvk::vkCmdDrawIndexed(cmd, converted, instances, 0, int32_t(baseVertex), 0); }); }
     else record::vkCmdDrawIndexed(cmd, converted, instances, 0, int32_t(baseVertex), 0);
   } else if (indices.empty()) {
     recordDraw(false, VK_NULL_HANDLE, 0, VK_INDEX_TYPE_UINT32, count);
-    if(deferredPipelineDraw) { auto* pipeline=&p; record::emit_owned([=] { if(pipeline->pipeline) gfxvk::vkCmdDraw(cmd, count, instances, baseVertex, 0); }); }
+#ifdef WWHD_VK_SMOOTH
+    if(future) pipeline_future::draw(cmd, future, count, instances, baseVertex); else
+#endif
+    if(deferredPipelineDraw) { auto* pipeline=&dp; record::emit_owned([=] { if(pipeline->pipeline) gfxvk::vkCmdDraw(cmd, count, instances, baseVertex, 0); }); }
     else record::vkCmdDraw(cmd, count, instances, baseVertex, 0);
   } else {
     auto b = snapshot(indices.data(), indices.size() * 4, 4);
     if (indexAddr) rprof::guest_read(rprof::kUpIndex, indexAddr, guestBytes);
     bindIndex(b.buffer, b.offset, VK_INDEX_TYPE_UINT32);
     recordDraw(true, b.buffer, b.offset, VK_INDEX_TYPE_UINT32, indices.size());
-    const auto drawCount=indices.size(); if(deferredPipelineDraw) { auto* pipeline=&p; record::emit_owned([=] { if(pipeline->pipeline) gfxvk::vkCmdDrawIndexed(cmd, drawCount, instances, 0, int32_t(baseVertex), 0); }); }
+    const auto drawCount=indices.size();
+#ifdef WWHD_VK_SMOOTH
+    if(future) pipeline_future::draw_indexed(cmd, future, uint32_t(drawCount), instances, int32_t(baseVertex)); else
+#endif
+    if(deferredPipelineDraw) { auto* pipeline=&dp; record::emit_owned([=] { if(pipeline->pipeline) gfxvk::vkCmdDrawIndexed(cmd, drawCount, instances, 0, int32_t(baseVertex), 0); }); }
     else record::vkCmdDrawIndexed(cmd, indices.size(), instances, 0, int32_t(baseVertex), 0);
   }
   }
   if(R.gpuPassTimestampsEnabled) gpu_count_render_draw();
-  for (auto *color : colors)
-    if (color) mark_draw_target_written(color);
+  for (int i = 0; i < 8; i++)  // (slots taken over by a pass subset aren't written)
+    if (colors[i] && !((subsetAbsent >> i) & 1)) mark_draw_target_written(colors[i]);
   if (depth) mark_draw_target_written(depth);
   R.drawCount++;
   if (aoPrivateReplay) {
@@ -4091,8 +4847,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   if (drawBatchState.after_draw(R.frame, drawBatch, drawBatchCap)) {
     // Submit only after this draw owns all its upload slices and deferred
     // resources. The next draw reopens attachments with LOAD and rebinds state.
-    flush_async();
-    ++drawBatchSubmissions;
+    draw_batch_submit();
   }
   rprof::mark(rprof::kSubmit);
   // Original draw is complete. Replay exactly this pane draw with its own color
@@ -4116,7 +4871,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
     // file gets one reused private copy (never expected).
     uint32_t* regs=const_cast<uint32_t*>(r);
     if(!gamepad_backdrop_scope_registers(r)) {
-      static std::vector<uint32_t> privateRegs;
+      DRAW_THREAD_STATIC(privateRegs, std::vector<uint32_t>);
       privateRegs.assign(r,r+gx2::kNumRegs);regs=privateRegs.data();
     }
     BackdropRegisterPatch patch(regs,REGADDR::CB_BLEND0_CONTROL,REGADDR::CB_COLOR_CONTROL,REGADDR::CB_TARGET_MASK,captureBlend);
