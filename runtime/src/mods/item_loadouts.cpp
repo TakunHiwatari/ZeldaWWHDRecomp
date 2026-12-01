@@ -154,8 +154,8 @@ void item_loadouts_pad(const input::PadState& p) {
             gen = g;
         }
         // d-pad down as play hands it on: an input it shares with a game button presses that button only
-        // (input_map::play_buttons)
-        if (option()) down = (input_map::play_buttons(m, p.buttons, true) & input::kDown) != 0;
+        // (input_map::play_buttons; acting_virt 0: only L depends on it)
+        if (option()) down = (input_map::play_buttons(m, p.buttons, true, 0) & input::kDown) != 0;
     }
     std::lock_guard<std::mutex> lk(g_mu);
     const bool pressed = down && !g_down;
