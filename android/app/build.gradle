@@ -49,8 +49,7 @@ android {
             signingConfig releaseKeystore != null ? signingConfigs.release : signingConfigs.debug
         }
     }
-    // -PwwhdLibsDir=libs-decomp: the decomp build's libraries (android/build_native.sh DECOMP=1)
-    sourceSets.main.jniLibs.srcDirs = [providers.gradleProperty('wwhdLibsDir').getOrElse('libs')]
+    sourceSets.main.jniLibs.srcDirs = ['libs']
     def pythonPackage = providers.gradleProperty('wwhdPythonDir').orNull
     if (pythonPackage != null) {
         sourceSets.main.jniLibs.srcDirs += [file(pythonPackage + '/jniLibs')]

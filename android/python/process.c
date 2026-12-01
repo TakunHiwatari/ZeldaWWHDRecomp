@@ -194,7 +194,7 @@ static PyObject *run(PyObject *self, PyObject *args, PyObject *kwargs) {
     else if (io_error) { errno = io_error; PyErr_SetFromErrno(PyExc_OSError); }
     else if (on_output == Py_None && (overflowed[0] || overflowed[1])) {
         /* The captured output would be cut off: a caller hashing or parsing it would silently see only its first
-           part (the decomp version's object cache keyed every game-code file the same, 2026-11-17). With
+           part (an object cache keyed every game-code file the same, 2026-11-17). With
            on_output the caller received every byte, so only the returned copy is bounded. */
         PyErr_Format(PyExc_RuntimeError, "native tool output exceeds %zu MiB (%s); write it to a file instead",
                      limit >> 20, separate ? (overflowed[0] ? "stdout" : "stderr") : "combined output");

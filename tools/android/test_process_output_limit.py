@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """android/python/process.c (wwhd_native.run, the app's process bridge) built for this machine: captured output over
-its 4 MiB bound is an error, never a silently shortened result (the decomp version's object cache hashed shortened
-preprocessor output and gave every game-code file the same object, phone run 2026-11-17). Skipped without a C
+its 4 MiB bound is an error, never a silently shortened result (an object cache that hashed shortened preprocessor
+output gave every game-code file the same object, phone run 2026-11-17). Skipped without a C
 compiler or Python headers. On macOS a small header supplies the Linux/bionic names process.c uses (pipe2 etc.)."""
 import os
 import shutil
